@@ -1644,3 +1644,15 @@ button.sup-cal-cell { cursor: pointer; } button.sup-cal-cell:hover { outline: 2p
 .ai-guide textarea[aria-label="What do you need?"] { width: 100%; box-sizing: border-box; }
 .ai-guide .row { flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
 .ai-guide-text { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 12px; margin-top: 6px; }
+
+/* Phone width: no sideways page scroll. The top tabs wrap onto a second row instead of pushing
+   the page wider; the Places / Descriptions tables shrink their boxes to the screen. */
+@media (max-width: 640px) {
+  nav.tabs { flex-wrap: wrap; min-width: 0; max-width: 100%; row-gap: 2px; }
+  nav.tabs a { padding: 4px 8px; white-space: nowrap; }
+  .places-card table.places, .desc-card table.places { width: 100%; table-layout: fixed; }
+  .places-card table.places input, .desc-card table.places input,
+  .desc-card table.places.desc-table input { width: 100%; min-width: 0; box-sizing: border-box; }
+  .trade-table { width: 100%; }
+  .trade-table td:nth-child(2) input { width: 100%; min-width: 0; box-sizing: border-box; }
+}

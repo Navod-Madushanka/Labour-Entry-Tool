@@ -1,5 +1,13 @@
 # Changelog
 
+## Phone width: no page scrolls sideways (29 Nov 2026)
+
+- The top tabs (Entry, Codes & registration, …) wrap onto a second row on narrow screens
+  instead of making every page about 25 px wider than the phone.
+- Trades, places & activity codes: the trade letters, places and descriptions tables shrink
+  their boxes to the screen.
+- Test: `e2e/phone-width.cjs` (every page at 390 and 360 px). Wider screens are unchanged.
+
 ## SQL: "Ask an AI…", a short guide to copy into any AI chat (29 Nov 2026)
 
 - New **✨ Ask an AI…** in the SQL panel: write what you need, press **Copy for the AI**, paste
