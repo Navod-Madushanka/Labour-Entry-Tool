@@ -1,5 +1,19 @@
 # Changelog
 
+## SQL: "Ask an AI…", a short guide to copy into any AI chat (29 Nov 2026)
+
+- New **✨ Ask an AI…** in the SQL panel: write what you need, press **Copy for the AI**, paste
+  it into ChatGPT, Claude, Gemini, Copilot or any other chat; paste the query it gives back into
+  the panel and press Run. **Download (.md)** keeps the guide as a file.
+- The guide (about 145 lines) is built from the panel's own table definitions, so it always
+  lists the real tables and columns, with the rules of this SQL (no JOIN, UNION, WITH or
+  sub-queries; times, dates, codes joined with +; what UPDATE/INSERT/DELETE do) and examples.
+  It holds **no workbook data**: no names, entries or codes from the workbook, only the month.
+- An answer pasted as AI chats give it, inside a ```sql fence and ending with ";", now runs
+  as it is (the fences are ignored).
+- Tests: `sql.test.cjs` (every table and column is in the guide, every example runs) and
+  `e2e/sql-ai-guide.cjs` (copy, paste back and run, phone width).
+
 ## SQL: the absences table (29 Nov 2026)
 
 - New table **`absences`**: one row per worker (Labour Detail) per day with no entry, with

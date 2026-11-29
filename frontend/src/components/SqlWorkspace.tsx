@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type EntryInput } from "../api";
 import { CommandError, current, explain, parse, run as runCommand, suggest, tokenize, type CommandContext, type CommandResult } from "../commands";
+import { sqlGuide } from "../sqlguide";
 import { cleanPasted, explainSql, isSql, looksSql, parseSql, runSql, splitSql, sqlRowCounts, SQL_SCHEMA, suggestSql } from "../sql";
 import { FUNCTIONS, isFunction, type FnCategory } from "../sqlfuncs";
 import { formatClock } from "../time";
@@ -107,6 +108,7 @@ export function SqlWorkspace({ ctx, onApply, waiting, onReview, focusToken, dock
   const [dataTable, setDataTable] = useState("entries");
   const [dataFilter, setDataFilter] = useState("");
   const [applied, setApplied] = useState<string | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   useEffect(() => store.set("labour.sql.text", text), [text]);
   useEffect(() => {
@@ -172,7 +174,9 @@ export function SqlWorkspace({ ctx, onApply, waiting, onReview, focusToken, dock
   const run = () => {
     const el = editor.current;
     // the box itself, not the last render's copy: Ctrl+Enter right after typing must run all of it
-    const now = el?.value ?? text;
+    // an AI chat's answer pasted as it comes: its ```sql fences are blanked (same length: the
+    // cursor stays on the same statement)
+    const now = (el?.value ?? text).replace(/^[ \t]*```[^\n]*$/gm, (m) => " ".repeat(m.length));
     const sel = el && el.selectionEnd > el.selectionStart ? now.slice(el.selectionStart, el.selectionEnd) : null;
     const parts = splitSql(sel ?? now);
     if (!parts.length) return;
@@ -290,7 +294,11 @@ export function SqlWorkspace({ ctx, onApply, waiting, onReview, focusToken, dock
                   {readHistory().map((h, i) => <option key={i} value={h}>{h.replace(/\s+/g, " ").slice(0, 90)}</option>)}
                 </select>
                 <button className="link small" onClick={() => setText("")}>Clear</button>
+                <button className="small sqlws-ai" onClick={() => setGuideOpen(true)} title="A short guide to copy into ChatGPT, Claude, Gemini or another AI chat: it writes the query for you">
+                  ✨ Ask an AI…
+                </button>
               </div>
+              {guideOpen && <AiGuide month={ctx.monthIso} onClose={() => setGuideOpen(false)} />}
               <Editor taRef={editor} text={text} setText={setText} cursor={cursor} setCursor={setCursor} ctx={ctx} errorAt={error?.at} onRun={run} />
               <WordHelp text={text} cursor={cursor} ctx={ctx} />
             </>
@@ -742,6 +750,70 @@ function FunctionTree({ onInsert }: { onInsert: (text: string) => void }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** The guide for an AI chat: what the user needs goes at the end, copied in one go; pasted into
+ * any AI chat, it answers with a query for this panel. Holds no workbook data. */
+function AiGuide({ month, onClose }: { month: string; onClose: () => void }) {
+  const [need, setNeed] = useState("");
+  const [copied, setCopied] = useState<string | null>(null);
+  const label = (() => {
+    const [y, m] = month.split("-").map(Number);
+    return y && m ? new Date(y, m - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" }) : undefined;
+  })();
+  const base = sqlGuide(label);
+  const text = need.trim() ? base.replace(/\(write it here[^)]*\)\n?$/, need.trim() + "\n") : base;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied("Copied. Paste it into your AI chat; paste its query back into the SQL panel and press Run.");
+    } catch {
+      setCopied("Copy was blocked by the browser: select the text below (Ctrl+A) and copy it (Ctrl+C).");
+    }
+  };
+  const download = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+    a.download = "Labour Entry Tool - SQL guide for AI.md";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  return (
+    <div className="modal-backdrop" onKeyDown={(e) => e.key === "Escape" && onClose()}>
+      <div className="modal wide ai-guide" role="dialog" aria-label="Ask an AI for a query">
+        <div className="section-head">
+          <h2>Ask an AI for a query</h2>
+          <button className="link" onClick={onClose}>Close</button>
+        </div>
+        <ol className="small ai-steps">
+          <li>Write what you need (optional: you can also write it in the chat).</li>
+          <li><b>Copy</b> and paste it into the AI chat you use (ChatGPT, Claude, Gemini, Copilot, …).</li>
+          <li>Paste the query it gives back into the SQL panel and press <b>Run</b>. Changes only go onto the list to check and push.</li>
+        </ol>
+        <label className="field">
+          What do you need?
+          <textarea
+            aria-label="What do you need?"
+            rows={2}
+            autoFocus
+            placeholder="e.g. the absence dates of INB-19, or the workers who worked more than 60 hours of OT this month"
+            value={need}
+            onChange={(e) => setNeed(e.target.value)}
+          />
+        </label>
+        <div className="row">
+          <button className="primary" onClick={copy}>Copy for the AI</button>
+          <button className="small" onClick={download}>Download (.md)</button>
+          <span className="muted small">Only the tables, rules and examples: no names, entries or other data from the workbook.</span>
+        </div>
+        {copied && <p className="small ok-text" role="status">{copied}</p>}
+        <details className="small">
+          <summary>Show the guide ({text.split("\n").length} lines)</summary>
+          <textarea className="ai-guide-text" aria-label="The guide" readOnly value={text} rows={16} onFocus={(e) => e.target.select()} />
+        </details>
+      </div>
     </div>
   );
 }

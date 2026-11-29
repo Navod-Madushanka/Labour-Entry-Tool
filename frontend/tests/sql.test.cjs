@@ -355,4 +355,19 @@ t("the absences table: days a worker has no entry, by person, only days entered"
   assert.deepEqual(sql("SELECT COUNT(*), MIN(days_worked) FROM absences WHERE calling_name = 'NEW-01'", x).table.rows, [[5, 0]]); // days 6-31: nobody entered
   assert.deepEqual(sql("SELECT calling_name, COUNT(*) AS absent FROM absent WHERE days_worked > 0 GROUP BY calling_name ORDER BY absent DESC, calling_name", x).table.rows, [["BBB-02", 1]]);
 });
+t("the AI guide: every table and column listed, every example runs", () => {
+  const g = path.join(os.tmpdir(), `sqlguide-${process.pid}.cjs`);
+  buildSync({ entryPoints: [path.join(__dirname, "../src/sqlguide.ts")], bundle: true, format: "cjs", platform: "node", outfile: g, logLevel: "error" });
+  const text = require(g).sqlGuide("October 2026");
+  for (const tb of S.SQL_SCHEMA) {
+    assert.ok(text.includes(`### ${tb.name}`), tb.name);
+    for (const c of tb.cols) assert.ok(text.includes(`  - ${c.name} (`), `${tb.name}.${c.name}`);
+  }
+  const block = text.split("```sql")[1].split("```")[0];
+  const queries = block.split("\n").filter((l) => l.trim() && !l.startsWith("--")).map((l) => l.replace(/;\s*$/, ""));
+  assert.ok(queries.length >= 7);
+  const owners = new Map([["1|BBB-01", "Kamal"]]);
+  for (const q of queries) sql(q.replace(/INB-\d+/g, "BBB-01"), { owners });
+  assert.doesNotMatch(text, /Person BBB|EMP1000/); // no workbook data in it
+});
 console.log(`sql: ${n} tests passed`);

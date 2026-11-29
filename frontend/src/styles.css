@@ -1636,3 +1636,11 @@ button.sup-cal-cell { cursor: pointer; } button.sup-cal-cell:hover { outline: 2p
 .recovery-dialog .snapshots summary { cursor: pointer; font-weight: 600; }
 .recovery-dialog .snapshots code { word-break: break-all; }
 .snapshot-list { max-height: 200px; overflow: auto; margin: 6px 0; }
+
+/* SQL panel: guide to copy into an AI chat */
+.sqlws-ai { margin-left: auto; }
+.ai-guide .ai-steps { margin: 4px 0 12px; padding-left: 20px; }
+.ai-guide .ai-steps li { margin: 2px 0; }
+.ai-guide textarea[aria-label="What do you need?"] { width: 100%; box-sizing: border-box; }
+.ai-guide .row { flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.ai-guide-text { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 12px; margin-top: 6px; }
