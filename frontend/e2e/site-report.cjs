@@ -1,6 +1,7 @@
 // One-click site report (roadmap #4): week picker, rule-written "what changed" lines with links to
 // their tables, one A4 page when printed (checked by printing to PDF), the monthly labour return.
 // Made-up data:  cd backend && python ../scripts/demo_two_books.py 8012 big   then  node e2e/site-report.cjs [shots]
+// (also passes on the small demo, without "big": the week then has no previous week to compare with)
 const { chromium } = require("playwright");
 const fs = require("fs");
 
@@ -56,7 +57,10 @@ const pages = (buf) => (buf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) || 
   await p.keyboard.press("Escape");
   await p.locator(".report-portal").waitFor({ state: "detached" });
   await p.locator(".analysis-tools").getByRole("button", { name: "Site report" }).click();
-  await sheet.locator(".rs-changes li", { hasText: "OT" }).first().getByRole("button", { name: "table →" }).click();
+  // the overtime line: "OT share fell …" (big demo) or "Overtime 93 h …" (small demo, no previous week)
+  const otLine = sheet.locator(".rs-changes li", { hasText: /\bOT\b|Overtime/ }).first();
+  if (!(await otLine.count())) throw new Error("no overtime line in the report: " + (await sheet.locator(".rs-changes").innerText()));
+  await otLine.getByRole("button", { name: "table →" }).click();
   await p.locator(".report-portal").waitFor({ state: "detached" });
   const tab = await p.locator(".subtabs [aria-selected=true]").first().innerText();
   console.log("opened view:", tab);

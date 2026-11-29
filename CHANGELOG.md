@@ -1,5 +1,12 @@
 # Changelog
 
+## Test fix: site report browser test (29 Nov 2026)
+
+- `e2e/site-report.cjs` looked for a report line containing "OT", which the big demo writes
+  ("OT share fell …") but the small demo does not ("Overtime 93 h …"): run on the small demo it
+  failed. It now finds the overtime line in either wording, and says what the report held if
+  there is none. Passes on both demos. No change to the app.
+
 ## Supervisors: Print (29 Nov 2026)
 
 - **🖨 Print (N)** at the top of the Supervisors page prints the sheets shown (with the filters),
