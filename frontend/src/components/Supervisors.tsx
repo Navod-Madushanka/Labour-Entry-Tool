@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type DayView, type EntryInput, type Master, type Owned, type Review, type Supervisor } from "../api";
+import { api, type DayView, type EntryInput, type ExportTable, type Master, type Owned, type Review, type Supervisor } from "../api";
 import type { Month } from "../history";
 import { fingerprint, ManpowerRecord, recordColumns } from "./ManpowerSheet";
 import { CardHelp } from "./CardHelp";
 import { EmptyState } from "./EmptyState";
 import { clearInput } from "../form";
+import { codeLabel } from "../codes";
+import { formatClock } from "../time";
 import { SupervisorCalendar } from "./SupervisorCalendar";
 
 type ReviewState = "todo" | "ok" | "problem" | "changed";
@@ -82,6 +84,55 @@ export function moveInputs(owned: Owned[], from: DayView | undefined, to: string
   return { inputs, owners };
 }
 
+const clock = (h: number | null) => (h === null ? null : `${formatClock(h)}${h >= 24 ? " (+1)" : ""}`);
+const r2 = (n: number | null) => (n === null ? null : Math.round(n * 100) / 100);
+
+/** The sheets shown (filters applied) as Excel tables: one row per sheet with its check, one per
+ * worker, one per activity line, and a total per supervisor. */
+export function supervisorTables(
+  shown: Group[],
+  month: Month,
+  master: Master,
+  check: (g: Group) => { state: ReviewState; review?: Review },
+): ExportTable[] {
+  const who = new Map(master.workers.map((w) => [w.calling_name, w]));
+  const order = [...shown].sort((a, b) => Number(a.sheet) - Number(b.sheet) || a.supervisor.localeCompare(b.supervisor));
+  const sheets: ExportTable["rows"] = [], workers: ExportTable["rows"] = [], lines: ExportTable["rows"] = [];
+  const bySup = new Map<string, { sheets: number; entries: number; hours: number; ot: number; ok: number; problem: number; check: number }>();
+  for (const g of order) {
+    const date = month[g.sheet]?.header.date ?? null;
+    const day = [Number(g.sheet), date] as const;
+    const cols = recordColumns(g.owned, month[g.sheet]);
+    const st = check(g);
+    const hours = cols.reduce((t, c) => t + (c.normal ?? 0) + (c.ot ?? 0), 0);
+    const ot = cols.reduce((t, c) => t + (c.ot ?? 0), 0);
+    sheets.push([...day, g.supervisor, cols.length, r2(hours), r2(ot), REVIEW_LABEL[st.state].replace(/^[✓⚠↻]\s*/, ""),
+      st.review?.note ?? null, st.review ? `${st.review.user}, ${when(st.review.created_at)}` : null,
+      cols.filter((c) => c.note).length, when(g.last), g.users.join(", ")]);
+    for (const c of cols) {
+      const w = who.get(c.name);
+      workers.push([...day, g.supervisor, c.name, w?.name == null ? null : String(w.name), w?.trade_group == null ? null : String(w.trade_group),
+        w?.employee_code == null ? null : String(w.employee_code), clock(c.tin), clock(c.tout), r2(c.normal), r2(c.ot),
+        c.acts.map((a) => `${a.code} (${a.hours ?? ""})`).join(", ") || null, c.note ?? null]);
+      for (const a of c.acts) lines.push([...day, g.supervisor, c.name, a.code, codeLabel(a.code, master.places, master.descriptions), a.hours]);
+    }
+    const t = bySup.get(g.supervisor) ?? { sheets: 0, entries: 0, hours: 0, ot: 0, ok: 0, problem: 0, check: 0 };
+    t.sheets++; t.entries += cols.length; t.hours += hours; t.ot += ot;
+    if (st.state === "ok") t.ok++; else if (st.state === "problem") t.problem++; else t.check++;
+    bySup.set(g.supervisor, t);
+  }
+  return [
+    { name: "Sheets", note: "One row per supervisor's manpower sheet (day). Check: compared with the paper on the Supervisors page.",
+      columns: ["Day", "Date", "Supervisor", "Workers", "Hours worked", "OT", "Check", "What is different", "Checked by", "Changed in Excel since push", "Last push", "Pushed by"], rows: sheets },
+    { name: "Workers", note: "One row per worker on each sheet, as in Excel now. Note: where Excel differs from what was pushed.",
+      columns: ["Day", "Date", "Supervisor", "Calling name", "Name", "Trade", "Employee code", "In", "Out", "Normal hrs", "OT", "Activity codes (hours)", "Note"], rows: workers },
+    { name: "Activity lines", note: "One row per activity line: for sums by code, place or supervisor (PivotTable).",
+      columns: ["Day", "Date", "Supervisor", "Calling name", "Code", "Description", "Hours"], rows: lines },
+    { name: "By supervisor", columns: ["Supervisor", "Sheets", "Worker-days", "Hours worked", "OT", "Matches the paper", "Doesn't match", "To check"],
+      rows: [...bySup].sort((a, b) => a[0].localeCompare(b[0])).map(([n, t]) => [n, t.sheets, t.entries, r2(t.hours), r2(t.ot), t.ok, t.problem, t.check]) },
+  ];
+}
+
 export function Supervisors({ master, month, user, waiting = new Set(), onEdit, onMove, editor, pushed }: {
   pushed?: unknown; // changes after each push (the app's own copy): read the sheets again
   master: Master;
@@ -110,6 +161,7 @@ export function Supervisors({ master, month, user, waiting = new Set(), onEdit, 
     text: string;
   } | null>(null);
 
+  const [exporting, setExporting] = useState(false);
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
   const load = () => {
     api.supervisorSheets().then(setOwned).catch(fail);
@@ -266,10 +318,39 @@ export function Supervisors({ master, month, user, waiting = new Set(), onEdit, 
     setNoteFor(null);
   };
 
+  const doExport = async () => {
+    setExporting(true);
+    setError(null);
+    try {
+      const parts = [who, sheet && `sheet ${sheet}`, reviewFilter && { check: "to check", problem: "not matching", ok: "matching" }[reviewFilter], q && `"${query.trim()}"`].filter(Boolean);
+      const title = `Supervisor sheets ${master.month}${parts.length ? ` - ${parts.join(", ")}` : ""}`.replace(/[^\w .,()-]/g, "").slice(0, 120);
+      const blob = await api.exportAnalysis(title, supervisorTables(shown, month, master, state));
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${title}.xlsx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <section className="supervisors">
       <div className="section-head">
         <h2>Supervisors' sheets</h2>
+        {owned && groups.length > 0 && (
+          <button
+            className="small"
+            disabled={exporting || !shown.length}
+            onClick={doExport}
+            title="The sheets shown below (with the filters) as an Excel file: sheets with their check, workers, activity lines and a total per supervisor"
+          >
+            {exporting ? "Exporting…" : `Export to Excel (${shown.length} ${shown.length === 1 ? "sheet" : "sheets"})`}
+          </button>
+        )}
       </div>
       <p className="sup-lead">Check each supervisor's day in the tool against their paper manpower sheet.</p>
       <CardHelp id="supervisors">

@@ -1,5 +1,19 @@
 # Changelog
 
+## Supervisors: Export to Excel (29 Nov 2026)
+
+- **Export to Excel (N sheets)** at the top of the Supervisors page: the sheets shown, with the
+  filters applied (supervisor, day, check, search), as an .xlsx named after the month and the
+  filters. Four worksheets:
+  - **Sheets**: day, date, supervisor, workers, hours worked, OT, the check against the paper
+    (with what is different and who checked), workers changed in Excel since the push, last push;
+  - **Workers**: each worker on each sheet as in Excel now (name, trade, employee code, In, Out,
+    normal hours, OT, codes with hours, and a note where Excel differs from what was pushed);
+  - **Activity lines**: one row per code line with its description and hours (for a PivotTable);
+  - **By supervisor**: sheets, worker-days, hours, OT, and how many match / don't match / to check.
+- Made on this PC from what the page has loaded; the workbook in Excel is not read or changed.
+- Test: `e2e/supervisor-export.cjs` (exports, reads the file back, and a filtered export).
+
 ## Phone width: no page scrolls sideways (29 Nov 2026)
 
 - The top tabs (Entry, Codes & registration, …) wrap onto a second row on narrow screens
