@@ -340,4 +340,19 @@ t("HAVING uses the SELECT list's names (days = the count, not the day column); d
   assert.deepEqual(sql("SELECT DISTINCT days_worked FROM workers").table.rows, [[5]]);
   assert.match(err("SELECT calling_name FROM workers WHERE calling_name NOT IN (SELECT calling_name FROM entries)"), /not supported.*days_worked/);
 });
+t("the absences table: days a worker has no entry, by person, only days entered", () => {
+  // made-up: BBB-02 off on day 2; BBB-01 works day 3 as "BBB-01 CH" (same employee code); NEW-01 never
+  const m = JSON.parse(JSON.stringify(month));
+  m["2"].entries = m["2"].entries.filter((v) => v.entry.calling_name !== "BBB-02");
+  const b1 = m["3"].entries.find((v) => v.entry.calling_name === "BBB-01");
+  b1.entry.calling_name = "BBB-01 CH";
+  const ws = [...workers, { ...workers[0], calling_name: "BBB-01 CH", row: 99 }, { ...workers[8], calling_name: "NEW-01", employee_code: "EMP90001", row: 100 }];
+  const x = { month: m, workers: ws };
+  const r = sql("SELECT day, date, weekday, calling_name, days_worked FROM absences WHERE calling_name = 'BBB-02'", x);
+  assert.deepEqual(r.table.rows, [[2, "2026-10-02", "Friday", "BBB-02", 4]]);
+  assert.equal(sql("SELECT * FROM absences WHERE calling_name = 'BBB-01'", x).table.rows.length, 0); // worked as BBB-01 CH on day 3
+  assert.equal(sql("SELECT * FROM absences WHERE calling_name = 'BBB-01 CH'", x).table.rows.length, 0); // the same person worked as BBB-01
+  assert.deepEqual(sql("SELECT COUNT(*), MIN(days_worked) FROM absences WHERE calling_name = 'NEW-01'", x).table.rows, [[5, 0]]); // days 6-31: nobody entered
+  assert.deepEqual(sql("SELECT calling_name, COUNT(*) AS absent FROM absent WHERE days_worked > 0 GROUP BY calling_name ORDER BY absent DESC, calling_name", x).table.rows, [["BBB-02", 1]]);
+});
 console.log(`sql: ${n} tests passed`);

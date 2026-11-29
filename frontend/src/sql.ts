@@ -67,6 +67,7 @@ const TABLES: TableDef[] = [
     col("first_day", "number", "First day sheet with their entries.", ["firstday", "from"]),
     col("last_day", "number", "Last day sheet with their entries.", ["lastday", "to"]),
   ] },
+  { name: "absences", help: "One row per worker per day with no entry: the days each calling name was absent. Only days someone has an entry on (days not entered yet are left out); a day worked under another calling name of the same person (same employee code) is not an absence.", aliases: ["absence", "absent", "absents", "absentees", "absentee", "missing", "notworked", "noshow"], cols: [ENTRY_COLS[0], ENTRY_COLS[1], col("weekday", "text", "Monday … Sunday.", ["dow", "dayname"]), ENTRY_COLS[17], ENTRY_COLS[2], ENTRY_COLS[3], ENTRY_COLS[4], ENTRY_COLS[5], col("days_worked", "number", "Days this worker has an entry this month (0: none at all; maybe left or not started).", ["daysworked", "attendance"])] },
   { name: "days", help: "The day sheets.", aliases: ["day", "sheets", "sheet", "dates", "calendar"], cols: [ENTRY_COLS[0], ENTRY_COLS[1], col("weekday", "text", "Monday … Sunday.", ["dow", "dayname"]), ENTRY_COLS[17], col("workers", "number", "Workers with an entry that day.", ["count", "people", "headcount"])] },
 ];
 
@@ -131,6 +132,43 @@ function entryRows(ctx: CommandContext): { row: Row; input: EntryInput; inExcel:
   return out;
 }
 
+/** Each Labour Detail calling name on each day with no entry for that person. Days nobody has an
+ * entry on (not entered yet, or a day off for everyone) are left out; a person (one employee
+ * code) with several calling names is present when any of them has an entry. */
+function absenceRows(ctx: CommandContext): Row[] {
+  const person = (w: { calling_name: string; employee_code?: unknown }) => {
+    const code = w.employee_code == null ? "" : String(w.employee_code).trim();
+    return code ? `code:${code.toUpperCase()}` : `name:${w.calling_name}`;
+  };
+  const byName = new Map(ctx.workers.map((w) => [w.calling_name, w]));
+  const present = new Map<number, Set<string>>(); // day -> persons with an entry
+  const daysWorked = new Map<string, number>(); // calling name -> days
+  for (const { row } of entryRows(ctx)) {
+    const name = String(row.calling_name);
+    const w = byName.get(name);
+    const set = present.get(Number(row.day)) ?? new Set<string>();
+    set.add(w ? person(w) : `name:${name}`);
+    present.set(Number(row.day), set);
+    daysWorked.set(name, (daysWorked.get(name) ?? 0) + 1);
+  }
+  const out: Row[] = [];
+  for (const s of ctx.sheets) {
+    const here = present.get(Number(s));
+    if (!here?.size) continue;
+    const d = dateOf(ctx, s);
+    const dayType = ctx.month[s]?.header.day_type == null ? null : String(ctx.month[s].header.day_type);
+    for (const w of ctx.workers) {
+      if (here.has(person(w))) continue;
+      out.push({
+        day: Number(s), date: iso(d), weekday: d ? fmtDate(d, { weekday: "long" }, "en-GB") : null, day_type: dayType,
+        calling_name: w.calling_name, full_name: w.name == null ? null : String(w.name), trade: w.trade_group == null ? null : String(w.trade_group),
+        employee_code: w.employee_code == null ? null : String(w.employee_code), days_worked: daysWorked.get(w.calling_name) ?? 0,
+      });
+    }
+  }
+  return out;
+}
+
 function tableRows(t: TableDef, ctx: CommandContext): Row[] {
   if (t === DUAL) return [{}];
   if (t.name === "entries") return entryRows(ctx).map((r) => r.row);
@@ -165,6 +203,7 @@ function tableRows(t: TableDef, ctx: CommandContext): Row[] {
       first_day: Math.min(...g.days), last_day: Math.max(...g.days),
     }));
   }
+  if (t.name === "absences") return absenceRows(ctx);
   const counts = new Map<number, number>();
   for (const r of entryRows(ctx)) counts.set(Number(r.row.day), (counts.get(Number(r.row.day)) ?? 0) + 1);
   return ctx.sheets.map((s) => {
@@ -508,7 +547,7 @@ function parseStatement(src: string): Statement {
     eat("(");
     // a sub-query ("IN (SELECT …)") is not read here: say so, with what does the usual job
     if (peek()?.text.toLowerCase() === "select")
-      throw new CommandError("A query inside another (IN (SELECT …)) is not supported. For workers by days worked, the workers table has days_worked (0 for none): SELECT calling_name, days_worked FROM workers WHERE days_worked <= 20.", peek());
+      throw new CommandError("A query inside another (IN (SELECT …)) is not supported. For workers by days worked, the workers table has days_worked (0 for none): SELECT calling_name, days_worked FROM workers WHERE days_worked <= 20. For the days a worker was absent: SELECT day, date FROM absences WHERE calling_name = 'INB-19'.", peek());
     const l = [listItem()];
     while (accept(",")) l.push(listItem());
     eat(")");

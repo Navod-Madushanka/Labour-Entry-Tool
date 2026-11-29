@@ -39,6 +39,16 @@ const SHOTS = process.argv[2];
   if (!rows) throw new Error("no result rows");
   if (SHOTS) await p.locator(".sqlws").screenshot({ path: `${SHOTS}/sql-query.png` });
 
+  // the absences table: listed, and a query on it gives each absent worker-day
+  if (!tree.includes("absences")) throw new Error("absences should be in the table list");
+  await ed.click(); await p.keyboard.press("Control+a"); await p.keyboard.press("Delete");
+  await p.keyboard.type("SELECT day, date, weekday, calling_name FROM absences ORDER BY calling_name, day");
+  await p.keyboard.press("Escape"); await p.keyboard.press("Control+Enter");
+  await p.waitForFunction(() => /absences/.test(document.querySelector(".sqlws-status")?.innerText ?? ""));
+  const abs = await p.locator(".sqlws-result .sqlws-grid tbody tr").count();
+  console.log("absences:", (await p.locator(".sqlws-status").first().innerText()).split("\n")[0], "| first:", abs ? (await p.locator(".sqlws-result .sqlws-grid tbody tr").first().innerText()).replace(/\s+/g, " ") : "-");
+  if (SHOTS) await p.locator(".sqlws").screenshot({ path: `${SHOTS}/sql-absences.png` });
+
   // a plain command in the same editor: SHOW gives a grid
   await ed.click(); await p.keyboard.press("Control+a"); await p.keyboard.type("show all on 2 where out > 18");
   await p.keyboard.press("Escape"); await p.keyboard.press("Control+Enter");

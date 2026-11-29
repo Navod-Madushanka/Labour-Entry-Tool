@@ -20,6 +20,8 @@ const EXAMPLES: [string, string][] = [
   ["One supervisor's entries", "SELECT day, calling_name, in, out, code, hours\nFROM entries\nWHERE supervisor = 'Kamal'\nORDER BY day, calling_name"],
   ["Hours per supervisor", "SELECT * FROM supervisors\nORDER BY hours DESC"],
   ["Change a code on one supervisor's entries only", "UPDATE entries SET code = '03-20-00-00-P'\nWHERE code = '03-20-00-00' AND supervisor = 'Kamal'"],
+  ["Absence dates of one worker", "SELECT day, date, weekday, day_type\nFROM absences\nWHERE calling_name = 'INB-19'\nORDER BY day"],
+  ["Absent days per worker (who worked this month)", "SELECT calling_name, full_name, COUNT(*) AS absent_days\nFROM absences\nWHERE days_worked > 0\nGROUP BY calling_name, full_name\nORDER BY absent_days DESC"],
   ["Workers without a valid employee code", "SELECT calling_name, full_name, code_status\nFROM workers\nWHERE code_status <> 'valid'"],
   ["Change a code for some workers (their other codes stay)", "UPDATE entries SET code = '03-11-00-00-P'\nWHERE code = '03-11-00-00'\n  AND calling_name IN (INB-01, INB-02, INB-05)\n  AND day BETWEEN 1 AND 31"],
   ["Change Time Out to 20:00 for one worker on days 1-10", "UPDATE entries SET out = '20:00'\nWHERE calling_name = 'INB-01' AND day BETWEEN 1 AND 10"],

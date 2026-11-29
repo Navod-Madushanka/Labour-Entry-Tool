@@ -1,5 +1,16 @@
 # Changelog
 
+## SQL: the absences table (29 Nov 2026)
+
+- New table **`absences`**: one row per worker (Labour Detail) per day with no entry, with
+  `day`, `date`, `weekday`, `day_type`, `calling_name`, `full_name`, `trade`, `employee_code`
+  and `days_worked`. E.g. `SELECT day, date FROM absences WHERE calling_name = 'INB-19'`.
+- Days nobody has an entry on (not entered yet, or a day off for everyone) are left out.
+- One person with several calling names (same employee code, e.g. INB-01 and INB-01 CH) is
+  present when any of them has an entry. A day with only a remark (leave) counts as present.
+- `days_worked` 0 = no entry all month (left, or not started): filter with `WHERE days_worked > 0`.
+- Two new Examples; the sub-query message points to it. Tests: `sql.test.cjs`, `e2e/sql-panel.cjs`.
+
 ## Supervisors: move a supervisor's sheet to another day (27 Nov 2026)
 
 - Each opened sheet on the Supervisors page has **Move to another day…**: every worker of
