@@ -1678,3 +1678,7 @@ button.sup-cal-cell { cursor: pointer; } button.sup-cal-cell:hover { outline: 2p
   body.printing-sup .badge { border: 1px solid #000; background: #fff; color: #000; }
 }
 @page sup-landscape { size: A4 landscape; margin: 10mm; }
+
+/* Supervisors: date range filter */
+.sup-range { display: flex; gap: 8px; flex-wrap: wrap; }
+.sup-range input[type="date"] { min-width: 0; height: 33px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }

@@ -148,6 +148,8 @@ export function Supervisors({ master, month, user, waiting = new Set(), onEdit, 
   const [names, setNames] = useState<Supervisor[]>([]);
   const [who, setWho] = useState(""); // "" = everyone
   const [sheet, setSheet] = useState(""); // "" = every day
+  const [from, setFrom] = useState(""); // date range (YYYY-MM-DD), "" = open
+  const [to, setTo] = useState("");
   const [open, setOpen] = useState<string[] | null>(null); // sheets opened; null: the default (all, when 3 or fewer)
   const [error, setError] = useState<string | null>(null);
   const [moveTo, setMoveTo] = useState<Record<string, string>>({});
@@ -255,10 +257,24 @@ export function Supervisors({ master, month, user, waiting = new Set(), onEdit, 
       g.owned.some((o) => hit(g, o))
     );
   };
+  // a sheet's date: its header, else the month and the sheet number
+  const dateOf = (sh: string): string | null => {
+    const d = month[sh]?.header.date;
+    if (d) return d;
+    const n = Number(sh);
+    return /^\d{4}-\d{2}$/.test(master.month) && n >= 1 && n <= 31 ? `${master.month}-${String(n).padStart(2, "0")}` : null;
+  };
+  const [lo, hi] = from && to && from > to ? [to, from] : [from, to]; // typed the wrong way round: still a range
+  const inRange = (sh: string): boolean => {
+    if (!lo && !hi) return true;
+    const d = dateOf(sh);
+    return !!d && (!lo || d >= lo) && (!hi || d <= hi);
+  };
   const shown = groups.filter(
     (g) =>
       (!who || g.supervisor === who) &&
       (!sheet || g.sheet === sheet) &&
+      inRange(g.sheet) &&
       (!reviewFilter || (reviewFilter === "check" ? ["todo", "changed"].includes(state(g).state) : state(g).state === reviewFilter)) &&
       matches(g),
   );
@@ -322,11 +338,13 @@ export function Supervisors({ master, month, user, waiting = new Set(), onEdit, 
     else if (st === "problem") tally.problem++;
     else tally.check++;
   }
-  const filtered = !!(q || who || sheet || reviewFilter);
+  const filtered = !!(q || who || sheet || reviewFilter || from || to);
   const clearFilters = () => {
     setQuery("");
     setWho("");
     setSheet("");
+    setFrom("");
+    setTo("");
     setReviewFilter("");
   };
   const toggle = (key: string) =>
@@ -344,7 +362,8 @@ export function Supervisors({ master, month, user, waiting = new Set(), onEdit, 
     setExporting(true);
     setError(null);
     try {
-      const parts = [who, sheet && `sheet ${sheet}`, reviewFilter && { check: "to check", problem: "not matching", ok: "matching" }[reviewFilter], q && `"${query.trim()}"`].filter(Boolean);
+      const range = lo || hi ? `${lo ? dayText(lo) : "start"} to ${hi ? dayText(hi) : "end"}` : "";
+      const parts = [who, sheet && `sheet ${sheet}`, range, reviewFilter && { check: "to check", problem: "not matching", ok: "matching" }[reviewFilter], q && `"${query.trim()}"`].filter(Boolean);
       const title = `Supervisor sheets ${master.month}${parts.length ? ` - ${parts.join(", ")}` : ""}`.replace(/[^\w .,()-]/g, "").slice(0, 120);
       const blob = await api.exportAnalysis(title, supervisorTables(shown, month, master, state));
       const a = document.createElement("a");
@@ -442,6 +461,8 @@ export function Supervisors({ master, month, user, waiting = new Set(), onEdit, 
           onPick={(sh, sup) => {
             setWho(sup);
             setSheet(sh);
+            setFrom("");
+            setTo("");
             setReviewFilter("");
             setOpen([`${sh}|${sup}`]);
             setTimeout(() => document.querySelector(`.mp-day[data-sheet="${sh}"][data-supervisor="${CSS.escape(sup)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
@@ -491,7 +512,17 @@ export function Supervisors({ master, month, user, waiting = new Set(), onEdit, 
         </label>
         <label className="field">
           Day
-          <select aria-label="Day" value={sheet} onChange={(e) => setSheet(e.target.value)}>
+          <select
+            aria-label="Day"
+            value={sheet}
+            onChange={(e) => {
+              setSheet(e.target.value);
+              if (e.target.value) {
+                setFrom(""); // one day, or a range: not both
+                setTo("");
+              }
+            }}
+          >
             <option value="">Every day</option>
             {days.map((s) => (
               <option key={s} value={s}>
@@ -501,6 +532,25 @@ export function Supervisors({ master, month, user, waiting = new Set(), onEdit, 
             ))}
           </select>
         </label>
+        {(() => {
+          const dates = master.sheets.map(dateOf).filter((d): d is string => !!d).sort();
+          const pick = (set: (v: string) => void) => (e: { target: { value: string } }) => {
+            set(e.target.value);
+            if (e.target.value) setSheet("");
+          };
+          return (
+            <div className="sup-range" role="group" aria-label="Date range">
+              <label className="field">
+                From
+                <input type="date" aria-label="From date" value={from} min={dates[0]} max={dates[dates.length - 1]} onChange={pick(setFrom)} />
+              </label>
+              <label className="field">
+                To
+                <input type="date" aria-label="To date" value={to} min={dates[0]} max={dates[dates.length - 1]} onChange={pick(setTo)} />
+              </label>
+            </div>
+          );
+        })()}
         {filtered && (
           <button className="link sup-clear" onClick={clearFilters}>
             Clear filters

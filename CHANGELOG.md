@@ -1,5 +1,15 @@
 # Changelog
 
+## Supervisors: search by date range (29 Nov 2026)
+
+- **From** and **To** dates beside Day on the Supervisors page: only the sheets of those days are
+  listed (either end may be left open; typed the wrong way round it is still read as a range).
+- One day or a range: picking a Day clears the range, and typing a date clears the Day. Clear
+  filters clears both; a day picked in the calendar clears the range.
+- Export to Excel and Print take the range (the file name says it, e.g.
+  "Supervisor sheets 2026-10 - Thu, Oct 8 to Thu, Oct 15.xlsx").
+- Test: `e2e/supervisor-range.cjs`.
+
 ## Test fix: site report browser test (29 Nov 2026)
 
 - `e2e/site-report.cjs` looked for a report line containing "OT", which the big demo writes
