@@ -1656,3 +1656,25 @@ button.sup-cal-cell { cursor: pointer; } button.sup-cal-cell:hover { outline: 2p
   .trade-table { width: 100%; }
   .trade-table td:nth-child(2) input { width: 100%; min-width: 0; box-sizing: border-box; }
 }
+
+/* Supervisors: print the sheets, one landscape A4 page each, like the paper form */
+.sup-print-portal { display: none; }
+.supervisors .section-head .sup-print { margin-left: 8px; }
+.sup-print-foot { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.sup-print-foot .sup-sign { flex-basis: 100%; margin-top: 14px; }
+@media print {
+  body.printing-sup > *:not(.sup-print-portal) { display: none !important; }
+  body.printing-sup { background: #fff !important; }
+  body.printing-sup .sup-print-portal {
+    display: block; color: #000;
+    --text: #000; --panel: #fff; --row: #fff; --line: #000; --muted: #333; --bg: #fff;
+  }
+  body.printing-sup .sup-print-sheet { page: sup-landscape; break-after: page; }
+  body.printing-sup .sup-print-sheet:last-child { break-after: auto; }
+  body.printing-sup .sup-print-sheet .manpower { break-inside: avoid; margin: 0 0 6mm; background: #fff; }
+  body.printing-sup .sup-print-sheet .manpower + .manpower { break-before: page; }
+  body.printing-sup .sup-print-sheet .table-wrap { overflow: visible; }
+  body.printing-sup .sup-print-sheet .mp-grid { min-width: 0; width: 100%; }
+  body.printing-sup .badge { border: 1px solid #000; background: #fff; color: #000; }
+}
+@page sup-landscape { size: A4 landscape; margin: 10mm; }

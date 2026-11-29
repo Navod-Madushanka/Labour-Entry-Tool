@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, type DayView, type EntryInput, type ExportTable, type Master, type Owned, type Review, type Supervisor } from "../api";
 import type { Month } from "../history";
 import { fingerprint, ManpowerRecord, recordColumns } from "./ManpowerSheet";
@@ -162,6 +163,27 @@ export function Supervisors({ master, month, user, waiting = new Set(), onEdit, 
   } | null>(null);
 
   const [exporting, setExporting] = useState(false);
+  const [printing, setPrinting] = useState<Group[] | null>(null); // sheets laid out for the printer
+  // print once the pages are on the page; the browser's dialog closes: back to normal
+  useEffect(() => {
+    if (!printing) return;
+    document.body.classList.add("printing-sup");
+    const done = () => {
+      document.body.classList.remove("printing-sup");
+      setPrinting(null);
+    };
+    window.addEventListener("afterprint", done, { once: true });
+    const t = setTimeout(() => window.print(), 60);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("afterprint", done);
+      document.body.classList.remove("printing-sup");
+    };
+  }, [printing]);
+  const printSheets = (list: Group[]) => {
+    if (list.length > 40 && !window.confirm(`Print ${list.length} sheets (one page each, or more for over 10 workers)?`)) return;
+    setPrinting([...list].sort((a, b) => Number(a.sheet) - Number(b.sheet) || a.supervisor.localeCompare(b.supervisor)));
+  };
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
   const load = () => {
     api.supervisorSheets().then(setOwned).catch(fail);
@@ -349,6 +371,16 @@ export function Supervisors({ master, month, user, waiting = new Set(), onEdit, 
             title="The sheets shown below (with the filters) as an Excel file: sheets with their check, workers, activity lines and a total per supervisor"
           >
             {exporting ? "Exporting…" : `Export to Excel (${shown.length} ${shown.length === 1 ? "sheet" : "sheets"})`}
+          </button>
+        )}
+        {owned && groups.length > 0 && (
+          <button
+            className="small sup-print"
+            disabled={!shown.length || !!printing}
+            onClick={() => printSheets(shown)}
+            title="Print the sheets shown below (with the filters), one page each, laid out like the paper, with the check and a signature line"
+          >
+            🖨 Print ({shown.length})
           </button>
         )}
       </div>
@@ -649,6 +681,9 @@ export function Supervisors({ master, month, user, waiting = new Set(), onEdit, 
                           >
                             ⚠ No, something is different…
                           </button>
+                          <button className="link small" onClick={() => printSheets([g])} aria-label={`Print sheet ${g.sheet} of ${g.supervisor}`}>
+                            🖨 Print
+                          </button>
                           {onEdit && (() => {
                             const left = g.owned.filter((o) => !waiting.has(`${o.sheet}|${o.calling_name}`));
                             return left.length ? (
@@ -758,6 +793,43 @@ export function Supervisors({ master, month, user, waiting = new Set(), onEdit, 
           <option key={s.name} value={s.name} />
         ))}
       </datalist>
+
+      {printing &&
+        createPortal(
+          <div className="sup-print-portal" aria-hidden>
+            {printing.map((g) => {
+              const st = state(g);
+              const r = st.review;
+              return (
+                <div key={g.key} className="sup-print-sheet">
+                  <ManpowerRecord
+                    sheet={g.sheet}
+                    day={month[g.sheet]}
+                    supervisor={g.supervisor}
+                    columns={recordColumns(g.owned, month[g.sheet])}
+                    places={master.places}
+                    descriptions={master.descriptions}
+                    activities={master.check_activities}
+                    footer={
+                      <div className="sup-print-foot">
+                        <span>
+                          {g.owned.length} {g.owned.length === 1 ? "worker" : "workers"} · pushed {when(g.last)} by {g.users.join(", ")}
+                        </span>
+                        <span>
+                          Check: <b>{REVIEW_LABEL[st.state]}</b>
+                          {r?.note && st.state !== "ok" ? ` (${r.note})` : ""}
+                          {r && st.state !== "todo" ? ` · ${r.user}, ${when(r.created_at)}` : ""}
+                        </span>
+                        <span className="sup-sign">Checked by: ____________________ &nbsp; Signature: ____________________ &nbsp; Date: ___________</span>
+                      </div>
+                    }
+                  />
+                </div>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
 
       <details className="sup-list">
         <summary>Manage supervisor names ({names.length})</summary>

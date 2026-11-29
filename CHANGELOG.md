@@ -1,5 +1,16 @@
 # Changelog
 
+## Supervisors: Print (29 Nov 2026)
+
+- **🖨 Print (N)** at the top of the Supervisors page prints the sheets shown (with the filters),
+  and **🖨 Print** on an opened sheet prints just that one.
+- One landscape A4 page per sheet, laid out like the paper "Daily record of manpower" (over 10
+  workers: a page per 10), with the workers, pushed by and when, the check against the paper
+  (with what is different and who checked), and a line for "Checked by / Signature / Date".
+- Only the sheets go on paper (no buttons, filters or the rest of the page); black on white,
+  also in dark mode. Over 40 sheets: asked first.
+- Test: `e2e/supervisor-print.cjs` (the printout made as a PDF and read back).
+
 ## Supervisors: Export to Excel (29 Nov 2026)
 
 - **Export to Excel (N sheets)** at the top of the Supervisors page: the sheets shown, with the
