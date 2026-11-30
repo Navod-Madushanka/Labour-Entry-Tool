@@ -1,5 +1,24 @@
 # Changelog
 
+## Site report: wording for several workbooks (30 Nov 2026)
+
+With other workbooks ticked in Analysis (advanced mode), the site report and the monthly labour
+return added them up, but read as if they were the open workbook alone. Now:
+
+- The heading names every workbook ("DEMO A + DEMO C") and says "From the daily labour sheets of
+  2 workbooks"; the same on the monthly labour return.
+- New **By workbook** table in the report: hours, overtime, headcount, worker-days (and cost)
+  of each. The report still prints on one A4 page.
+- "No previous period in these workbooks" instead of "this workbook".
+- Costs: shown when any of the workbooks has standard rates; the footer names a workbook with
+  none (its hours are counted, at no cost).
+- Lost time: reasons are recorded per workbook. A reason for a sheet and supervisor in the open
+  workbook was also given to another workbook's hours on the same sheet and supervisor (in the
+  report and on the Lost time tab); now only to its own workbook's hours, and the report says
+  "reasons recorded in <workbook>".
+- One workbook alone: the report reads exactly as before.
+- Tests: `analysis.test.cjs` (reasons per workbook, wording), `e2e/site-report-books.cjs`.
+
 ## Supervisors: search by date range (29 Nov 2026)
 
 - **From** and **To** dates beside Day on the Supervisors page: only the sheets of those days are

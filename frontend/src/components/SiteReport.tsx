@@ -8,6 +8,7 @@ import type { LostView, Master } from "../api";
 import {
   byCode,
   daily,
+  bookLabel,
   lostTime,
   hasRates,
   kpis,
@@ -28,7 +29,17 @@ type Desc = (code: string) => string | null;
 const rs = (n: number) => `Rs ${fmtNum(Math.round(n))}`;
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
-export function SiteReport({ data, master, desc, lost, onClose, onView }: {
+/** Whose sheets a report is made from: one workbook, or several analysed together. */
+interface Scope {
+  source: string; // the heading's top line: the workbook, or "A + B + C"
+  from: string; // "From the daily labour sheets" (of N workbooks)
+  where: string; // "this workbook" / "these workbooks"
+  note: string | null; // a line for the footer (workbooks without rates)
+  books: string[]; // several: each workbook (full names), for "By workbook"
+}
+
+export function SiteReport({ data, master, desc, lost, onClose, onView, books }: {
+  books?: { name: string; rated: boolean }[]; // advanced mode: every workbook in the report (this one first)
   data: Data;
   master: Master;
   desc: Desc;
@@ -41,7 +52,18 @@ export function SiteReport({ data, master, desc, lost, onClose, onView }: {
   const withWork = list.filter((p) => p.key !== "month" && within(data.slices, p.from, p.to).length);
   const [key, setKey] = useState(() => withWork[withWork.length - 1]?.key ?? list[0]?.key ?? "month");
   const [doc, setDoc] = useState<"report" | "return">("report");
-  const money = hasRates(master.rates);
+  const several = (books?.length ?? 0) > 1;
+  const money = several ? books!.some((b) => b.rated) : hasRates(master.rates);
+  const unrated = several ? books!.filter((b) => !b.rated).map((b) => bookLabel(b.name)) : [];
+  const scope: Scope = several
+    ? {
+        source: books!.map((b) => bookLabel(b.name)).join(" + "),
+        from: `From the daily labour sheets of ${books!.length} workbooks`,
+        where: "these workbooks",
+        books: books!.map((b) => b.name),
+        note: money && unrated.length ? `${unrated.join(", ")} ${unrated.length === 1 ? "has" : "have"} no standard rates: ${unrated.length === 1 ? "its" : "their"} hours are counted, at no cost.` : null,
+      }
+    : { source: master.workbook.replace(/\.(xlsb|xlsx|json)$/i, ""), from: "From the daily labour sheets", where: "this workbook", note: null, books: [] };
 
   useEffect(() => {
     const before = () => document.body.classList.add("printing");
@@ -64,22 +86,24 @@ export function SiteReport({ data, master, desc, lost, onClose, onView }: {
   const label = (code: string) => (desc(code) ? `${code} ${desc(code)}` : code);
   const changes = useMemo(() => {
     if (!cur) return [];
-    const out = whatChanged(data, cur, prev, label, money);
+    const out = whatChanged(data, cur, prev, label, money, scope.where);
     // lost time (roadmap #5): disrupted days and the unallocated hours with a reason
     if (lost && lost.items.length) {
-      const s = lostTime(data, within(data.slices, cur.from, cur.to), lost.items, lost.causes);
+      // reasons are recorded per workbook: with several, only this one's (and said so)
+      const s = lostTime(data, within(data.slices, cur.from, cur.to), lost.items, lost.causes, several ? master.workbook : undefined);
+      const whose = several ? ` (reasons recorded in ${bookLabel(master.workbook)})` : "";
       const name = new Map(lost.causes.map((c) => [c.id, c.label.toLowerCase()]));
       const days = s.disrupted.filter((d) => d.day >= cur.from && d.day <= cur.to);
       const top = s.byCause.find((c) => c.cause !== "No reason given");
       if (days.length || top)
         out.push({
-          text: `${days.length ? `Disrupted: ${days.map((d) => `${d.causes.map((c) => name.get(c) ?? c).join(" and ")} (day ${d.day})`).join("; ")}. ` : ""}${top ? `Unallocated hours with a reason: ${h(s.explained)} h, most to ${top.label.toLowerCase()} (${h(top.hours)} h, ${top.party.toLowerCase()}).` : ""}`.trim(),
+          text: `${days.length ? `Disrupted${whose}: ${days.map((d) => `${d.causes.map((c) => name.get(c) ?? c).join(" and ")} (day ${d.day})`).join("; ")}. ` : ""}${top ? `Unallocated hours with a reason${days.length ? "" : whose}: ${h(s.explained)} h, most to ${top.label.toLowerCase()} (${h(top.hours)} h, ${top.party.toLowerCase()}).` : ""}`.trim(),
           view: "lost",
           tone: "warn",
         });
     }
     return out;
-  }, [data, cur, prev, money, lost]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, cur, prev, money, lost, scope.where]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const print = () => {
     document.body.classList.add("printing");
@@ -104,9 +128,9 @@ export function SiteReport({ data, master, desc, lost, onClose, onView }: {
       </div>
       <div className="report-scroll">
         {doc === "report" && cur ? (
-          <ReportSheet data={data} master={master} period={cur} prevLabel={prev?.label} changes={changes} money={money} desc={desc} onView={(v) => { onView(v); onClose(); }} />
+          <ReportSheet data={data} scope={scope} period={cur} prevLabel={prev?.label} changes={changes} money={money} desc={desc} onView={(v) => { onView(v); onClose(); }} />
         ) : (
-          <ReturnSheet data={data} master={master} />
+          <ReturnSheet data={data} scope={scope} month={master.month} />
         )}
       </div>
     </div>,
@@ -114,26 +138,26 @@ export function SiteReport({ data, master, desc, lost, onClose, onView }: {
   );
 }
 
-function SheetHead({ title, master, sub }: { title: string; master: Master; sub: string }) {
+function SheetHead({ title, scope, sub }: { title: string; scope: Scope; sub: string }) {
   return (
     <header className="rs-head">
       <div>
-        <div className="rs-eyebrow">{master.workbook.replace(/\.(xlsb|xlsx|json)$/i, "")}</div>
+        <div className="rs-eyebrow">{scope.source}</div>
         <h1>{title}</h1>
         <div className="rs-sub">{sub}</div>
       </div>
       <div className="rs-meta">
         Generated {new Date().toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
         <br />
-        From the daily labour sheets
+        {scope.from}
       </div>
     </header>
   );
 }
 
-function ReportSheet({ data, master, period, prevLabel, changes, money, desc, onView }: {
+function ReportSheet({ data, scope, period, prevLabel, changes, money, desc, onView }: {
   data: Data;
-  master: Master;
+  scope: Scope;
   period: { key: string; label: string; from: number; to: number };
   prevLabel?: string;
   changes: Change[];
@@ -163,7 +187,7 @@ function ReportSheet({ data, master, period, prevLabel, changes, money, desc, on
   ];
   return (
     <article className="report-sheet">
-      <SheetHead title={period.key === "month" ? "Monthly site labour report" : "Weekly site labour report"} master={master} sub={`${period.label}${prevLabel ? ` · compared with the ${prevLabel.replace(/^Week/, "week")}` : ""}`} />
+      <SheetHead title={period.key === "month" ? "Monthly site labour report" : "Weekly site labour report"} scope={scope} sub={`${period.label}${prevLabel ? ` · compared with the ${prevLabel.replace(/^Week/, "week")}` : ""}`} />
       <section className="rs-tiles">
         {tiles.map(([l, v, n]) => (
           <div key={l} className="rs-tile">
@@ -184,6 +208,38 @@ function ReportSheet({ data, master, period, prevLabel, changes, money, desc, on
           ))}
         </ul>
       </section>
+      {scope.books.length > 1 && (
+        <section className="rs-block rs-books">
+          <h2>By workbook</h2>
+          <table className="rs-table">
+            <thead>
+              <tr>
+                <th>Workbook</th>
+                <th className="num">Hours</th>
+                <th className="num">Overtime</th>
+                <th className="num">Headcount a day</th>
+                <th className="num">Worker-days</th>
+                {money && <th className="num">Cost</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {scope.books.map((b) => {
+                const kb = kpis(slices.filter((s) => s.workbook === b));
+                return (
+                  <tr key={b}>
+                    <td>{bookLabel(b)}</td>
+                    <td className="num">{h(kb.hours)}</td>
+                    <td className="num">{h(kb.ot)}</td>
+                    <td className="num">{Math.round(kb.avgHeadcount)}</td>
+                    <td className="num">{h(kb.workerDays)}</td>
+                    {money && <td className="num">{rs(kb.cost)}</td>}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </section>
+      )}
       <section className="rs-block">
         <h2>Manpower by day and trade</h2>
         <DayBars days={days} series={series} value={value} unit="people" />
@@ -241,18 +297,18 @@ function ReportSheet({ data, master, period, prevLabel, changes, money, desc, on
       </div>
       <footer className="rs-footer">
         Hours are effective hours as Excel works them out. {money ? "Rupees are at standard rates (costing rates, not pay). " : ""}Unallocated (ZIDLE) = hours not booked
-        to an activity code. Headcount counts each person once a day.
+        to an activity code. Headcount counts each person once a day.{scope.note ? ` ${scope.note}` : ""}
       </footer>
     </article>
   );
 }
 
-function ReturnSheet({ data, master }: { data: Data; master: Master }) {
+function ReturnSheet({ data, scope, month }: { data: Data; scope: Scope; month: string }) {
   const ret = labourReturn(data);
   const totals = ret.trades.map((t) => ret.rows.reduce((s, r) => s + (r.byTrade.get(t) ?? 0), 0));
   return (
     <article className="report-sheet return-sheet">
-      <SheetHead title="Monthly labour return" master={master} sub={`Personnel on site each day, by class (trade) · ${master.month}`} />
+      <SheetHead title="Monthly labour return" scope={scope} sub={`Personnel on site each day, by class (trade) · ${month}`} />
       <table className="rs-table rs-return">
         <thead>
           <tr>

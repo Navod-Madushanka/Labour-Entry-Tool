@@ -354,5 +354,19 @@ console.log("analysis: all passed");
   const same = A.mergeData([{ workbook: "A.xlsb", data: one }, { workbook: "B.xlsb", data: A.buildDataFor(month, master) }]);
   const flagged = A.bpBill(same, same.entries).flatMap((g) => g.workers).filter((w) => w.flags.includes("same day in another workbook"));
   assert.ok(flagged.length >= 2 && new Set(flagged.map((w) => w.workbook)).size === 2);
+  // lost-time reasons are one workbook's: the other workbook's hours on the same sheet and
+  // supervisor are not given them (advanced mode)
+  const owners = new Map([["1|BB-01", "Kamal"]]);
+  const lostBooks = A.mergeData([{ workbook: "A.xlsb", data: A.buildData(month, master, owners) }, { workbook: "B.xlsb", data: A.buildDataFor(month, master, owners) }]);
+  const why = [{ sheet: "1", supervisor: "Kamal", causes: ["concrete"], note: null, user: "u", created_at: "" }];
+  const cs = [{ id: "concrete", label: "Waiting for concrete", party: "Supplier" }];
+  const mixed = A.lostTime(lostBooks, lostBooks.slices, why, cs);
+  const own = A.lostTime(lostBooks, lostBooks.slices, why, cs, "A.xlsb");
+  near(mixed.explained, 4, "without the workbook: both workbooks' 2 h get A's reason");
+  near(own.explained, 2, "A's reason on A's hours only");
+  near(own.unallocated, 4, "both workbooks' unallocated hours still counted");
+  // the report's wording: "these workbooks"
+  const ch = A.whatChanged(lostBooks, { key: "month", label: "Whole month", from: 1, to: 31 }, null, (c) => c, false, "these workbooks");
+  assert.ok(ch[0].text.includes("no previous period in these workbooks"), ch[0].text);
   console.log("several workbooks: ok");
 }

@@ -386,6 +386,7 @@ export function Analysis({ master, month, loaded, total, onMasterChanged, user =
         <SiteReport
           data={data}
           master={master}
+          books={combined ? [{ name: master.workbook, rated: hasRates(master.rates) }, ...otherData.map((b) => ({ name: b.workbook, rated: hasRates(b.master.rates) }))] : undefined}
           desc={desc}
           lost={lost}
           onClose={() => setReportOpen(false)}
@@ -525,7 +526,7 @@ export function Analysis({ master, month, loaded, total, onMasterChanged, user =
       ) : view === "bp" ? (
         <BpCheck data={data} entries={entries} master={master} money={money} changedAfterReview={changedAfterReview} books={combined ? bookNames : undefined} />
       ) : view === "lost" ? (
-        <LostTime data={data} slices={slices} items={lost.items} causes={lost.causes} user={user} onSaved={(items) => setLost((l) => ({ ...l, items }))} />
+        <LostTime data={data} slices={slices} items={lost.items} causes={lost.causes} user={user} book={combined ? master.workbook : undefined} onSaved={(items) => setLost((l) => ({ ...l, items }))} />
       ) : view === "activities" ? (
         <Activities groups={byCode(slices)} onPick={(code) => set({ code })} withActivities={data.withActivities} desc={desc} />
       ) : view === "places" ? (

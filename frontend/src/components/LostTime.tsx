@@ -8,7 +8,8 @@ import { h } from "./charts";
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
-export function LostTime({ data, slices, items, causes, user, onSaved }: {
+export function LostTime({ data, slices, items, causes, user, onSaved, book }: {
+  book?: string; // several workbooks together: the one these reasons belong to
   data: Data;
   slices: Slice[];
   items: Lost[];
@@ -16,7 +17,7 @@ export function LostTime({ data, slices, items, causes, user, onSaved }: {
   user: string;
   onSaved: (items: Lost[]) => void;
 }) {
-  const s = useMemo(() => lostTime(data, slices, items, causes), [data, slices, items, causes]);
+  const s = useMemo(() => lostTime(data, slices, items, causes, book), [data, slices, items, causes, book]);
   const label = new Map(causes.map((c) => [c.id, c.label]));
   return (
     <>

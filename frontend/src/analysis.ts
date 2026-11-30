@@ -829,7 +829,7 @@ const hTxt = (x: number) => fmtNum(Math.round(x));
 
 /** The rule-written lines for a period against the one before it (`prev` empty: the first week,
  * so only what stands out in this one). `label` names a code, e.g. with its description. */
-export function whatChanged(data: Data, cur: Period, prev: Period | null, label: (code: string) => string, money = false): Change[] {
+export function whatChanged(data: Data, cur: Period, prev: Period | null, label: (code: string) => string, money = false, scope = "this workbook"): Change[] {
   const out: Change[] = [];
   const now = within(data.slices, cur.from, cur.to);
   const was = prev ? within(data.slices, prev.from, prev.to) : [];
@@ -849,7 +849,7 @@ export function whatChanged(data: Data, cur: Period, prev: Period | null, label:
     const head = perDay ? `${hTxt(kn.hours)} hours over ${kn.workDays} day${kn.workDays === 1 ? "" : "s"} with work (${hTxt(a)} a day)` : `${hTxt(kn.hours)} hours worked`;
     out.push({ text: `${head}, ${d >= 0 ? "up" : "down"} ${pctTxt(Math.abs(d) / (b || 1))}${unit} on the previous period (${hTxt(b)} h${unit})${money ? `; labour cost ${rs(kn.cost)} at standard rates (was ${rs(kw.cost)})` : ""}.`, view: "overview", tone: d >= 0 ? "up" : "down" });
   } else {
-    out.push({ text: `${hTxt(kn.hours)} hours worked${money ? `, labour cost ${rs(kn.cost)} at standard rates` : ""}; no previous period in this workbook to compare with.`, view: "overview", tone: "info" });
+    out.push({ text: `${hTxt(kn.hours)} hours worked${money ? `, labour cost ${rs(kn.cost)} at standard rates` : ""}; no previous period in ${scope} to compare with.`, view: "overview", tone: "info" });
   }
 
   // headcount
@@ -934,7 +934,9 @@ export interface LostSummary {
 
 /** Unallocated (ZIDLE) hours by the reason given for their supervisor sheet (shared equally when
  * several causes were picked), by the responsible party, and disrupted days against clean ones. */
-export function lostTime(data: Data, slices: Slice[], items: Lost[], causes: Cause[]): LostSummary {
+/** ``book``: the workbook the reasons were recorded in (advanced mode, several workbooks): another
+ * workbook's hours on the same sheet and supervisor are not given its reasons. */
+export function lostTime(data: Data, slices: Slice[], items: Lost[], causes: Cause[], book?: string): LostSummary {
   const info = new Map(causes.map((c) => [c.id, c]));
   const reason = new Map(items.filter((i) => i.supervisor).map((i) => [`${i.sheet}|${i.supervisor}`, i.causes]));
   const by = new Map<string, { hours: number; sheets: Set<string> }>();
@@ -942,7 +944,7 @@ export function lostTime(data: Data, slices: Slice[], items: Lost[], causes: Cau
   for (const s of slices) {
     if (s.code !== NO_CODE) continue;
     unallocated += s.hours;
-    const cs = reason.get(`${s.sheet}|${s.supervisor}`) ?? [];
+    const cs = book && s.workbook && s.workbook !== book ? [] : reason.get(`${s.sheet}|${s.supervisor}`) ?? [];
     const keys = cs.length ? cs : [NO_REASON];
     if (cs.length) explained += s.hours;
     for (const k of keys) {
