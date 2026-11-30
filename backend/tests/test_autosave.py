@@ -76,3 +76,20 @@ def test_excel_busy_is_tried_again_later(setup, monkeypatch):
     run_tick(c, state)
     s = c.get("/api/status").json()
     assert s["unsaved_changes"] is True and "Auto-save waiting" in s["save_note"]
+
+
+def test_a_full_disk_is_said_plainly_and_tried_less_often(setup, monkeypatch):
+    import time
+
+    from app.excel.adapter import WorkbookError
+
+    c, fake = setup
+    c.post("/api/entries", json={"user": "Clerk", "entries": [ENTRY]})
+    full = WorkbookError("Excel refused the request: The disk is full.")
+    monkeypatch.setattr(fake, "save", lambda: (_ for _ in ()).throw(full))
+    state = {}
+    run_tick(c, state)
+    s = c.get("/api/status").json()
+    assert "the disk is full" in s["save_note"] and "Recycle Bin" in s["save_note"]
+    key = next(k for k in state if k[0] == "retry")
+    assert state[key] - time.monotonic() > autosave.FULL_RETRY - 5  # two minutes, not 30 s

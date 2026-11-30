@@ -37,6 +37,8 @@ export interface SnapshotsView {
   folder: string;
   note: string | null;
   items: { file: string; at: string; size_mb: number }[];
+  free_gb: number | null; // free space on the disk the copies go to
+  min_free_gb: number; // below this no copy is taken
 }
 
 /** Recovery from the tool's change log (backend/app/recovery.py). */
@@ -616,7 +618,8 @@ export const api = {
   setupBrowse: (practice: boolean) =>
     call<{ cancelled: boolean; state?: SetupState }>("POST", "/api/setup/browse", { practice }),
   setupOpen: (name: string) => call<SetupState>("POST", "/api/setup/open", { name }),
-  setupCheck: () => call<HealthReport>("POST", "/api/setup/check"),
+  // anyway: open the workbook in Excel despite the low-memory warning
+  setupCheck: (anyway = false) => call<HealthReport>("POST", `/api/setup/check${anyway ? "?anyway=true" : ""}`),
   setupMonth: (month: string) => call<SetupState>("POST", "/api/setup/month", { month }),
   setupHolidays: (holidays: string[]) => call<SetupState>("POST", "/api/setup/holidays", { holidays }),
   setupRegistration: (file: File) => send<SetupState>("/api/setup/registration", file),

@@ -572,3 +572,97 @@ def test_a_workbook_never_saved_to_a_file_is_not_saved_somewhere_hidden(book):
     with pytest.raises(WorkbookError, match="never been saved to a file.*Save As"):
         wb.save()
     assert book.saved == 0
+
+
+# --- an Excel that does not answer, and low memory (an office PC, 30 Nov: Excel closed while
+# opening a fourth workbook, then answered "Unknown name" for over a minute) ----------------------
+
+
+def test_unknown_name_and_unspecified_error_are_explained_and_retried(monkeypatch):
+    for code in (xa.DISP_E_UNKNOWNNAME, xa.E_FAIL):
+        err = xa.translate_com_error(ComError(code, "Unknown name."))
+        assert isinstance(err, WorkbookBusyError) and "Document Recovery" in str(err)
+    # retried (a starting Excel answers a moment later), within the timeout
+    calls = []
+
+    def fn():
+        calls.append(1)
+        if len(calls) < 3:
+            raise ComError(xa.DISP_E_UNKNOWNNAME)
+        return "ok"
+
+    assert xa.retry_busy(fn, 5.0, sleep=lambda s: None) == "ok" and len(calls) == 3
+
+
+def _apps(monkeypatch, *apps, opened=None):
+    import sys
+    import types
+
+    class App:
+        def __init__(self, names):
+            self.names = names
+
+        @property
+        def books(self):
+            if isinstance(self.names, Exception):
+                raise self.names
+            return [types.SimpleNamespace(name=n) for n in self.names]
+
+    def open_book(p):
+        if opened is not None:
+            opened.append(p)
+        return types.SimpleNamespace(name=p)
+
+    module = types.SimpleNamespace(apps=[App(a) for a in apps], Book=open_book)
+    monkeypatch.setitem(sys.modules, "xlwings", module)
+    monkeypatch.setattr(xa.time, "sleep", lambda s: None)
+
+
+def test_one_excel_not_answering_does_not_hide_another(monkeypatch, tmp_path):
+    cfg = Config(month="2026-10")
+    cfg.excel.busy_timeout = 0.5
+    starting = ComError(xa.DISP_E_UNKNOWNNAME, "Unknown name.")
+    _apps(monkeypatch, starting, ["A.xlsb", "B.xlsb"])
+    assert xa.open_workbook_names() == ["A.xlsb", "B.xlsb"]  # the answering Excel's books
+    assert xa.connect_named("B.xlsb", None, cfg).book.name == "B.xlsb"
+    # not among them: it may be in the Excel that does not answer, so it is never opened twice
+    opened = []
+    path = tmp_path / "C.xlsb"
+    path.write_bytes(b"x")
+    _apps(monkeypatch, starting, ["A.xlsb"], opened=opened)
+    with pytest.raises(WorkbookBusyError, match="Document Recovery"):
+        xa.connect_named("C.xlsb", path, cfg)
+    assert opened == []
+    # no Excel answering at all: explained, after the retries
+    _apps(monkeypatch, starting)
+    monkeypatch.setattr(xa, "LIST_WAIT", 0.3)
+    with pytest.raises(WorkbookBusyError, match="not answering"):
+        xa.open_workbook_names()
+
+
+def test_low_memory_stops_opening_another_workbook_unless_asked(monkeypatch, tmp_path):
+    from app import diag
+    from app.excel.adapter import LowMemoryError
+
+    cfg = Config(month="2026-10")
+    path = tmp_path / "Fourth.xlsb"
+    path.write_bytes(b"x")
+    opened = []
+    _apps(monkeypatch, ["A.xlsb", "B.xlsb", "C.xlsb"], opened=opened)
+    monkeypatch.setattr(xa, "_LOW_MEMORY_OK", set())
+    monkeypatch.setattr(diag, "memory_mb", lambda: (7939, 1324))  # as on the office PC
+    with pytest.raises(LowMemoryError, match=r"Only 1\.3 GB of memory is free \(of 8 GB\)"):
+        xa.connect_named("Fourth.xlsb", path, cfg)
+    assert opened == []
+    # an open workbook is only attached to: no warning
+    assert xa.connect_named("A.xlsb", None, cfg).book.name == "A.xlsb"
+    # "Open it anyway"
+    xa.allow_low_memory("fourth.xlsb")
+    xa.connect_named("Fourth.xlsb", path, cfg)
+    assert opened == [str(path.resolve())]
+    # enough memory: opened without asking
+    opened.clear()
+    monkeypatch.setattr(xa, "_LOW_MEMORY_OK", set())
+    monkeypatch.setattr(diag, "memory_mb", lambda: (7939, 3000))
+    xa.connect_named("Fourth.xlsb", path, cfg)
+    assert opened == [str(path.resolve())]

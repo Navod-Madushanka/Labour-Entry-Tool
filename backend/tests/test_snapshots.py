@@ -103,3 +103,26 @@ def test_recovered_copy_shares_the_folder():
         "Labour Entry Sheet November 2026 - Supply.xlsb"
     )
     time.sleep(0)
+
+
+def test_no_copy_on_a_nearly_full_disk_and_said_so(setup, monkeypatch):
+    """An office PC's disk filled up (every save failed for 14 minutes): the copies never take the
+    last space; Recover… says why, and a failed copy is not tried again every 30 seconds."""
+    c, _ = setup
+    c.post("/api/entries", json={"user": "Clerk", "entries": [A]})
+    monkeypatch.setattr(snapshots, "free_mb", lambda p: 1200.0)  # 1.2 GB free
+    state = {}
+    tick(c, state)
+    v = c.get("/api/snapshots").json()
+    assert v["items"] == [] and "only 1.2 GB is free" in v["note"] and v["free_gb"] == 1.2
+    assert v["min_free_gb"] == 2
+    key = next(k for k in state if k[0] == "snap")
+    assert state[key] - time.monotonic() > autosave.SNAP_RETRY - 5  # ten minutes, not 30 s
+    r = c.post("/api/snapshots/take")  # "Make a copy now" says the same
+    assert r.status_code == 409 and "only 1.2 GB is free" in r.json()["detail"]
+    # space again: a copy (once the wait is over)
+    monkeypatch.setattr(snapshots, "free_mb", lambda p: 50_000.0)
+    state.clear()
+    tick(c, state)
+    v = c.get("/api/snapshots").json()
+    assert len(v["items"]) == 1 and v["note"] is None

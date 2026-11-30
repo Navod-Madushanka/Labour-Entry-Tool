@@ -1,5 +1,30 @@
 # Changelog
 
+## Excel closing on a fourth workbook, and a full disk (30 Nov 2026)
+
+From a log of an office PC (8 GB): Excel closed 1.6 s after the tool asked it to open a fourth
+32-sheet workbook with about 1.3 GB of memory free, then answered "Unknown name" for over a
+minute; on 28 Nov the disk was full for 14 minutes (every save failed, retried every 30 s).
+
+- **Low memory**: before Excel opens another workbook from a file, the tool checks free memory.
+  Under 1.5 GB it stops with "Only 1.3 GB of memory is free (of 8 GB). Opening … may make Excel
+  close, with every workbook open in it. Close a workbook you do not need, or other programs…";
+  the start page offers **Check again** and **Open it anyway**. A workbook already open in Excel
+  is only attached to (no warning).
+- **"Unknown name" / "Unspecified error"** (an Excel starting up after closing, or showing
+  Document Recovery or a "locked / damaged file" window): retried for a moment, then said in
+  plain words: "Excel is not answering: it may be starting up …, or showing a window of its own
+  (Document Recovery, a locked or damaged file). Finish or close that window in Excel, then try
+  again." One running Excel that does not answer no longer hides the workbooks open in another;
+  a workbook not found while one Excel does not answer is never opened a second time.
+- **Disk**: no whole copy (snapshot) when the disk has under 2 GB free; Recover… shows the free
+  space and why ("No copy: only 1.2 GB is free on the disk …"). A copy that failed (other than
+  Excel busy) is tried again after 10 minutes, not 30 seconds. An auto-save refused for a full
+  disk says so plainly ("empty the Recycle Bin, delete old files in Downloads") and is tried
+  every 2 minutes.
+- Tests: `test_xlwings_adapter.py` (Unknown name, one Excel not answering, low memory),
+  `test_snapshots.py` (nearly full disk), `test_autosave.py` (full disk), `e2e/low-memory.cjs`.
+
 ## Site report: wording for several workbooks (30 Nov 2026)
 
 With other workbooks ticked in Analysis (advanced mode), the site report and the monthly labour

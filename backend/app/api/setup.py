@@ -527,10 +527,15 @@ def check_progress(request: Request) -> dict:
 
 
 @router.post("/check", response_model=HealthReport)
-async def check(request: Request) -> HealthReport:
+async def check(request: Request, anyway: bool = False) -> HealthReport:
     """Read every sheet of the chosen workbook (fresh) and run the health check. One at a time:
-    a second check while one reads would only queue another full read behind it."""
+    a second check while one reads would only queue another full read behind it. ``anyway``: the
+    user chose "Open it anyway" after the low-memory warning (Excel opening the file)."""
     session = _require(request)
+    if anyway and session.book is not None:
+        from app.excel import xlwings_adapter
+
+        xlwings_adapter.allow_low_memory(session.book.name)
     if not _checking.acquire(blocking=False):
         raise HTTPException(409, "The workbook is still being read. Wait for it to finish.")
     try:

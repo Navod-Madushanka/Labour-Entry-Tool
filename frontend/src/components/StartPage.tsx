@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
+  ApiError,
   type CodeProposal,
   type HealthReport,
   type Issue,
@@ -70,6 +71,7 @@ export function StartPage({
   const [user, setUser] = useState(() => store.get("labour.user") ?? "");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [lowMemory, setLowMemory] = useState(false); // the error is "little memory free": offer "Open it anyway"
   const [report, setReport] = useState<HealthReport | null>(null);
   const [ready, setReady] = useState<Readiness | null>(null);
   const [places, setPlaces] = useState<PlacesView | null>(null); // shown while not null
@@ -115,21 +117,24 @@ export function StartPage({
   ): Promise<T | undefined> => {
     setBusy(label);
     setError(null);
+    setLowMemory(false);
     try {
       return await fn();
     } catch (e) {
       setError(message(e));
+      setLowMemory(e instanceof ApiError && e.status === 507);
       return undefined;
     } finally {
       setBusy(null);
     }
   };
 
-  const check = useCallback(async () => {
+  // anyway === true: "Open it anyway" after the low-memory warning (a click event is not "anyway")
+  const check = useCallback(async (anyway?: unknown) => {
     setStep("check");
     setReady(null);
     const res = await run("Reading every sheet and checking it…", async () => {
-      const r = await api.setupCheck();
+      const r = await api.setupCheck(anyway === true);
       setSetup(await api.setup());
       return r;
     });
@@ -309,7 +314,12 @@ export function StartPage({
           <p>{error}</p>
           {step === "check" && (
             <div className="actions">
-              <button onClick={check}>Check again</button>
+              <button onClick={() => check()}>Check again</button>
+              {lowMemory && (
+                <button className="link" onClick={() => check(true)} title="Excel may close with every workbook in it if memory runs out">
+                  Open it anyway
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -428,7 +438,7 @@ export function StartPage({
             user={user}
             setUser={saveUser}
             run={run}
-            onChanged={check}
+            onChanged={() => check()}
             onSetup={setSetup}
             onContinue={toReadiness}
           />
@@ -473,7 +483,7 @@ export function StartPage({
             </div>
           ) : (
             <div className="actions">
-              <button onClick={check}>Back to the fixes</button>
+              <button onClick={() => check()}>Back to the fixes</button>
               <button onClick={start}>Start anyway</button>
             </div>
           )}

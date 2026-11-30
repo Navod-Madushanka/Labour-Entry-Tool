@@ -22,6 +22,8 @@ class SnapshotsView(BaseModel):
     folder: str
     note: str | None = None
     items: list[snapshots.Snapshot]
+    free_gb: float | None = None  # free space on the disk the copies go to
+    min_free_gb: float = snapshots.MIN_FREE_MB / 1024
 
 
 async def _name(request: Request) -> str:
@@ -33,9 +35,11 @@ async def _name(request: Request) -> str:
 async def view(request: Request) -> SnapshotsView:
     name = await _name(request)
     service = request.app.state.get_service()
+    free = snapshots.free_mb(snapshots.book_dir(name))
     return SnapshotsView(on=snapshots.enabled(request.app), every_min=int(snapshots.SNAP_EVERY // 60),
                          folder=str(snapshots.book_dir(name)), items=snapshots.listing(name),
-                         note=getattr(service, "snapshot_note", None))  # fmt: skip
+                         note=getattr(service, "snapshot_note", None),
+                         free_gb=None if free is None else round(free / 1024, 1))  # fmt: skip
 
 
 class OnRequest(BaseModel):

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 import fnmatch
+import logging
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -25,6 +26,7 @@ from app.config import Config, TemplateConfig
 from app.domain.models import CellValue, DaySheet, MasterData, SnapshotMeta, WorkbookSnapshot
 from app.domain.writes import RangeWrite
 from app.excel.adapter import (
+    LowMemoryError,
     NotConnectedError,
     ProtectionError,
     WorkbookBusyError,
@@ -42,6 +44,7 @@ from app.excel.grid import (
 from app.excel.refs import index_to_col
 
 T = TypeVar("T")
+log = logging.getLogger("labour.excel")
 
 # HRESULTs: Excel busy / in edit mode, and Excel gone.
 RPC_E_CALL_REJECTED = -2147418111  # 0x80010001
@@ -57,9 +60,19 @@ RPC_S_CALL_FAILED = -2147023170  # 0x800706BE "the remote procedure call failed"
 # RPC server unavailable, call failed, object disconnected: Excel gone (after the retries)
 # RPC_S_UNKNOWN_IF (-2147023179, "The interface is unknown"): Excel closing down
 GONE_HRESULTS = frozenset({-2147023174, RPC_S_CALL_FAILED, -2147417848, -2147023179})
+# "Unknown name" and "Unspecified error": what an Excel answers while it starts up (after a
+# crash, with Document Recovery open) or shows a window of its own ("file is locked", "repair?").
+# Seen on an office PC for over a minute after Excel closed while opening a fourth workbook.
+DISP_E_UNKNOWNNAME = -2147352570  # 0x80020006
+E_FAIL = -2147467259  # 0x80004005
+STARTING_HRESULTS = frozenset({DISP_E_UNKNOWNNAME, E_FAIL})
 # Seen for a moment while Excel prints (or shows a dialog): retried like "busy" before the
 # connection is called lost. Not for the print itself, which must never run twice.
-TRANSIENT_HRESULTS = frozenset({RPC_S_CALL_FAILED})
+TRANSIENT_HRESULTS = frozenset({RPC_S_CALL_FAILED}) | STARTING_HRESULTS
+# Free memory (MB) below which the tool does not ask Excel to open another workbook unasked: on
+# an 8 GB office PC Excel closed while opening a fourth 32-sheet workbook with ~1.3 GB free.
+LOW_MEMORY_MB = 1500
+LIST_WAIT = 10.0  # seconds the start page's list of open workbooks waits for a busy Excel
 PRINT_PATIENCE = 120.0  # seconds a printing Excel may stay busy before the next card gives up
 
 MASTER_MARGIN = 500  # rows read past Labour Detail's last worker row
@@ -115,6 +128,12 @@ def translate_com_error(exc: BaseException) -> WorkbookError:
         return WorkbookBusyError(
             "Excel is busy. Finish editing the cell in Excel (press Enter or Esc), then try again."
         )
+    if hresult(exc) in STARTING_HRESULTS:
+        return WorkbookBusyError(
+            "Excel is not answering: it may be starting up (after closing unexpectedly), or "
+            "showing a window of its own (Document Recovery, a locked or damaged file). Finish or "
+            "close that window in Excel, then try again."
+        )
     if hresult(exc) in GONE_HRESULTS:
         return NotConnectedError("Lost the connection to Excel. Is the workbook still open?")
     if "protect" in text.casefold():
@@ -166,10 +185,58 @@ def com_uninit() -> None:
 # --- The adapter ---------------------------------------------------------------------------------
 
 
+def _books_by_app(xw: Any) -> tuple[list[Any], list[Exception]]:
+    """The workbooks of every running Excel, and the errors of those that did not answer: one Excel
+    starting up (or stuck on a window) must not hide the workbooks open in another."""
+    books: list[Any] = []
+    errors: list[Exception] = []
+    for app in xw.apps:
+        try:
+            books.extend(list(app.books))
+        except Exception as exc:  # this Excel: busy, starting, or closing
+            errors.append(exc)
+    if errors and not books:
+        raise errors[0]  # none answered: as before (retried while busy, then explained)
+    if errors:
+        log.info("skipped %d Excel that did not answer: %s", len(errors), errors[0])
+    return books, errors
+
+
 def _open_books(xw: Any, timeout: float) -> list[Any]:
     """Every workbook open in Excel. Excel busy (printing, a cell being edited) is waited for: a
     busy Excel is not a lost one."""
-    return retry_busy(lambda: [book for app in xw.apps for book in app.books], timeout)
+    return _open_books_and_errors(xw, timeout)[0]
+
+
+def _open_books_and_errors(xw: Any, timeout: float) -> tuple[list[Any], list[Exception]]:
+    return retry_busy(lambda: _books_by_app(xw), timeout)
+
+
+def _not_found(errors: list[Exception], text: str) -> WorkbookError:
+    """A workbook not among those answering: if an Excel did not answer, it may be there."""
+    return translate_com_error(errors[0]) if errors else NotConnectedError(text)
+
+
+def allow_low_memory(name: str) -> None:
+    """The user chose "Open it anyway" for this workbook despite little free memory."""
+    _LOW_MEMORY_OK.add(name.casefold())
+
+
+_LOW_MEMORY_OK: set[str] = set()
+
+
+def _check_memory(name: str) -> None:
+    from app.diag import memory_mb
+
+    mem = memory_mb()
+    if mem is None or mem[1] >= LOW_MEMORY_MB or name.casefold() in _LOW_MEMORY_OK:
+        return
+    total, free = mem
+    raise LowMemoryError(
+        f"Only {free / 1024:.1f} GB of memory is free (of {total / 1024:.0f} GB). Opening {name} "
+        "in Excel now may make Excel close, with every workbook open in it. Close a workbook you "
+        "do not need, or other programs (a browser with many tabs), then press Check again."
+    )
 
 
 def connect(config: Config) -> XlwingsWorkbook:
@@ -179,13 +246,13 @@ def connect(config: Config) -> XlwingsWorkbook:
     except ImportError as exc:  # not Windows, or not installed
         raise NotConnectedError(f"Live Excel is not available on this computer ({exc}).") from exc
     try:
-        books = _open_books(xw, config.excel.busy_timeout)
+        books, errors = _open_books_and_errors(xw, config.excel.busy_timeout)
     except Exception as exc:
         raise translate_com_error(exc) from exc
     names = match_books([b.name for b in books], config.workbook_pattern)
     if not names:
-        raise NotConnectedError(
-            f"No open workbook matches {config.workbook_pattern!r}. Open it in Excel first."
+        raise _not_found(
+            errors, f"No open workbook matches {config.workbook_pattern!r}. Open it in Excel first."
         )
     if len(names) > 1:
         raise NotConnectedError(
@@ -203,7 +270,7 @@ def open_workbook_names() -> list[str]:
     except ImportError:
         return []
     try:
-        return retry_busy(lambda: [book.name for app in xw.apps for book in app.books], 10.0)
+        return [book.name for book in _open_books(xw, LIST_WAIT)]
     except Exception as exc:
         raise translate_com_error(exc) from exc
 
@@ -216,13 +283,16 @@ def connect_named(name: str, path: Path | None, config: Config) -> XlwingsWorkbo
     except ImportError as exc:
         raise NotConnectedError(f"Live Excel is not available on this computer ({exc}).") from exc
     try:
-        books = _open_books(xw, config.excel.busy_timeout)
+        books, errors = _open_books_and_errors(xw, config.excel.busy_timeout)
         found = [b for b in books if b.name.casefold() == name.casefold()]
         if len(found) > 1:
             raise NotConnectedError(f"{name} is open twice in Excel. Close one of them.")
         if found:
             book = found[0]
+        elif errors:  # an Excel did not answer: it may be there, or be opening it; never open twice
+            raise translate_com_error(errors[0])
         elif path is not None and Path(path).exists():
+            _check_memory(name)  # Excel opening another big workbook with too little memory
             book = xw.Book(str(Path(path).resolve()))
         else:
             raise NotConnectedError(

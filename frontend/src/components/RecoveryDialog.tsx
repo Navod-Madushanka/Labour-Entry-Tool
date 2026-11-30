@@ -197,6 +197,11 @@ function Snapshots() {
         copy every {v.every_min} minutes when the workbook changed
       </label>
       {v.note && <p className="warn-text small">{v.note}</p>}
+      {v.free_gb !== null && (
+        <p className={`small ${v.free_gb < v.min_free_gb ? "warn-text" : "muted"}`}>
+          {v.free_gb} GB free on the disk{v.free_gb < v.min_free_gb ? `: no copies below ${v.min_free_gb} GB, so saving keeps room` : ""}.
+        </p>
+      )}
       {v.items.length ? (
         <div className="table-wrap snapshot-list">
           <table className="data">

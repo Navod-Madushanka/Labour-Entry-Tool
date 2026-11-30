@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.audit.store import Batch
 from app.domain.writes import EntryInput, EntryPlan
-from app.excel.adapter import NotConnectedError, WorkbookError
+from app.excel.adapter import LowMemoryError, NotConnectedError, WorkbookError
 from app.service import (
     CommitResult,
     DayView,
@@ -98,6 +98,8 @@ async def run_service(
     except NotConnectedError as exc:
         service.disconnect()  # reattach on the next call
         raise HTTPException(503, str(exc)) from exc
+    except LowMemoryError as exc:  # the page offers "Open it anyway"
+        raise HTTPException(507, str(exc)) from exc
     except WorkbookError as exc:
         raise HTTPException(409, str(exc)) from exc
     except (KeyError, ValueError) as exc:

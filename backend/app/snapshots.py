@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import shutil
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -30,6 +31,24 @@ SNAP_EVERY = 10 * 60.0  # seconds
 KEEP_LAST = 12  # about two hours of working time
 KEEP_DAYS = 14
 MAX_MB = 400  # per workbook
+# Free disk space (MB) below which no copy is taken: an office PC's disk filled up for 14 minutes
+# (every save failed meanwhile); the copies must never be what takes the last space.
+MIN_FREE_MB = 2048
+
+
+class LowDiskError(OSError):
+    """Too little free space on the disk for a copy (said in Recover…, tried again later)."""
+
+
+def free_mb(path: Path) -> float | None:
+    """Free space on the disk holding ``path`` (or its nearest existing folder), in MB."""
+    p = path
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    try:
+        return shutil.disk_usage(p).free / 2**20
+    except OSError:
+        return None
 
 
 class Snapshot(BaseModel):
@@ -62,6 +81,13 @@ def take(service) -> Path:
     wb = service.workbook
     name = Path(wb.name)
     d = book_dir(wb.name)
+    free = free_mb(d)
+    if free is not None and free < MIN_FREE_MB:
+        raise LowDiskError(
+            f"No copy: only {free / 1024:.1f} GB is free on the disk (the copies stop below "
+            f"{MIN_FREE_MB // 1024} GB, so saving the workbook keeps room). Free some space: empty "
+            "the Recycle Bin, or delete old files in Downloads."
+        )
     d.mkdir(parents=True, exist_ok=True)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     path = d / f"{name.stem}_{stamp}{name.suffix}"

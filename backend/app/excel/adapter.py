@@ -22,6 +22,10 @@ class NotConnectedError(WorkbookError):
     """No open workbook matches, or more than one does."""
 
 
+class LowMemoryError(WorkbookError):
+    """Opening another workbook in Excel now could make Excel close: too little memory free."""
+
+
 class WorkbookBusyError(WorkbookError):
     """Excel refused the call because the user is editing a cell (RPC_E_CALL_REJECTED)."""
 

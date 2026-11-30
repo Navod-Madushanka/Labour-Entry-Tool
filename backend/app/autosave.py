@@ -27,7 +27,9 @@ log = logging.getLogger("labour.autosave")
 KEY = "autosave"  # in the settings file: {"on": bool}
 AFTER_WRITE = 4.0  # seconds after the tool's write
 EXCEL_EVERY = 120.0  # seconds between asking Excel whether it holds unsaved changes
-RETRY = 30.0  # seconds after a save that did not happen
+RETRY = 30.0  # seconds after a save that did not happen (Excel busy: soon free again)
+FULL_RETRY = 120.0  # seconds after a save refused for a full disk (each try holds Excel ~3 s)
+SNAP_RETRY = 600.0  # seconds after a copy that failed for another reason than Excel being busy
 TICK = 2.0
 SAVE_WAIT = 90.0  # seconds a save may take (a big .xlsb on a slow PC)
 
@@ -83,8 +85,14 @@ async def _save_if_due(svc, worker, state: dict, key: int, now: float) -> None:
         await asyncio.wait_for(worker.run(svc.save), SAVE_WAIT)
         log.info("saved the workbook automatically")
     except Exception as exc:  # Excel busy (a cell being edited, a dialog), or gone
-        svc.save_note = f"Auto-save waiting: {exc}"[:300]
-        state[("retry", key)] = now + RETRY
+        full = "disk is full" in str(exc).casefold()
+        svc.save_note = (
+            "Auto-save waiting: the disk is full. Free some space (empty the Recycle Bin, delete "
+            "old files in Downloads); the tool tries again every 2 minutes."
+            if full
+            else f"Auto-save waiting: {exc}"[:300]
+        )
+        state[("retry", key)] = now + (FULL_RETRY if full else RETRY)
         log.info("automatic save put off: %s", exc)
 
 
@@ -110,9 +118,13 @@ async def _snapshot_if_changed(svc, worker, state: dict, key: int, now: float) -
         state[("snap_write", key)] = time.monotonic()
         svc.snapshot_note = None
         log.info("snapshot %s", path.name)
-    except Exception as exc:  # Excel busy: tried again soon
-        state[("snap", key)] = now + RETRY
-        svc.snapshot_note = f"Copy waiting: {exc}"[:300]
+    except Exception as exc:  # Excel busy: tried again soon; anything else (a full disk): later
+        from app.excel.adapter import WorkbookBusyError
+
+        busy = isinstance(exc, WorkbookBusyError)
+        state[("snap", key)] = now + (RETRY if busy else SNAP_RETRY)
+        low = isinstance(exc, snapshots.LowDiskError)
+        svc.snapshot_note = (str(exc) if low else f"Copy waiting: {exc}")[:300]
         log.info("snapshot put off: %s", exc)
 
 
