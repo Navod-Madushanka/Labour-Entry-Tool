@@ -480,11 +480,6 @@ class XlwingsWorkbook:
         sht = self._sheet(sheet)
         self._com(lambda: setattr(sht.range(cell), "value", value))
 
-    def cell_formula(self, sheet: str, cell: str) -> str | None:
-        """What a cell holds as typed: its formula, or its value as text (None: empty)."""
-        sht = self._sheet(sheet)
-        return self._com(lambda: sht.range(cell).formula) or None
-
     def set_formula(self, sheet: str, cell: str, formula: str | None) -> str | None:
         """One cell's formula (None: cleared); returns the formula Excel holds afterwards."""
         sht = self._sheet(sheet)
@@ -492,17 +487,13 @@ class XlwingsWorkbook:
         now = self._com(lambda: sht.range(cell).formula)
         return now or None
 
-    def print_card(self, sheet: str, cell: str, calling_name: str, copies: int = 1,
-                   extra: dict[str, CellValue] | None = None) -> None:  # fmt: skip
+    def print_card(self, sheet: str, cell: str, calling_name: str, copies: int = 1) -> None:
         """Calling name in, Excel recalculates the card, the sheet prints with its own page setup
-        on Excel's current printer (no print dialog). ``extra``: other cells of the card filled in
-        for this worker first (the EPF No. typed in by the tool)."""
+        on Excel's current printer (no print dialog)."""
         sht = self._sheet(sheet)
         wait = max(self.busy_timeout, PRINT_PATIENCE)  # the card before may still be printing
         try:
             self._com(lambda: setattr(sht.range(cell), "value", calling_name), timeout=wait)
-            for at, value in (extra or {}).items():
-                self._com(lambda at=at, value=value: setattr(sht.range(at), "value", value), timeout=wait)
         except WorkbookBusyError as exc:
             raise WorkbookBusyError(
                 f"Excel stayed busy for {wait:.0f} s (still printing the card before, or a message "

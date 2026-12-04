@@ -16,7 +16,6 @@ interface Row {
   names: string[]; // everyone who worked this month in that workbook
   on: boolean;
   note: string | null;
-  fillEpf: boolean | null; // null: the default (on when the card does not look the EPF No. up)
 }
 
 /** Calling names with an entry this month, in Labour Detail's order. */
@@ -57,7 +56,6 @@ export function PrintAllBooks({ master, month, copies, user, running, onStarted 
             sheet: usable[0]?.sheet ?? "",
             names,
             on: usable.length > 0 && names.length > 0,
-            fillEpf: null,
             note: !usable.length ? b.note ?? "No time card sheet." : !worked.has(b.workbook) ? "Could not read who worked." : null,
           };
         }),
@@ -72,26 +70,18 @@ export function PrintAllBooks({ master, month, copies, user, running, onStarted 
   const set = (i: number, patch: Partial<Row>) => setRows((r) => r && r.map((x, n) => (n === i ? { ...x, ...patch } : x)));
   const chosen = (rows ?? []).filter((r) => r.on && r.sheet && r.names.length);
   const total = chosen.reduce((s, r) => s + r.names.length, 0);
-  const epfOf = (r: Row) => r.sheets.find((s) => s.sheet === r.sheet)?.epf ?? null;
-  const fills = (r: Row) => Boolean(epfOf(r)?.cell) && (r.fillEpf ?? !epfOf(r)?.ok);
   const epfWrong = chosen.filter((r) => {
-    const e = epfOf(r);
-    return e && !e.ok && !fills(r);
+    const e = r.sheets.find((s) => s.sheet === r.sheet)?.epf;
+    return e && !e.ok;
   });
 
   const print = async () => {
-    const lines = chosen.map((r) => `${bookLabel(r.workbook)}: ${r.names.length} from "${r.sheet}"${fills(r) ? `, EPF No. filled in (${epfOf(r)!.cell})` : ""}${r.practice ? " (practice, nothing prints)" : ""}`);
+    const lines = chosen.map((r) => `${bookLabel(r.workbook)}: ${r.names.length} from "${r.sheet}"${r.practice ? " (practice, nothing prints)" : ""}`);
     const warn = epfWrong.length ? `\n\nThe EPF No. on ${epfWrong.map((r) => `${bookLabel(r.workbook)} · ${r.sheet}`).join(", ")} is not looked up from Labour Detail: fix it first (above) or it prints wrong.` : "";
     if (!window.confirm(`Print ${total} time card${total === 1 ? "" : "s"}${copies > 1 ? `, ${copies} copies each` : ""}, one workbook after the other?\n\n${lines.join("\n")}${warn}\n\nExcel prints with each card's print area, page setup and printer. Check them before you start.`)) return;
     setError(null);
     try {
-      const parts = chosen.map((r) => ({
-        workbook: r.workbook,
-        sheet: r.sheet,
-        cell: r.sheets.find((s) => s.sheet === r.sheet)!.cell!,
-        names: r.names,
-        epf_cell: fills(r) ? epfOf(r)!.cell : null,
-      }));
+      const parts = chosen.map((r) => ({ workbook: r.workbook, sheet: r.sheet, cell: r.sheets.find((s) => s.sheet === r.sheet)!.cell!, names: r.names }));
       onStarted(await api.printAllCards(parts, copies, user));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -126,13 +116,12 @@ export function PrintAllBooks({ master, month, copies, user, running, onStarted 
                   <th>Workbook</th>
                   <th>Time card</th>
                   <th className="num">Workers</th>
-                  <th title="Fill in each worker's EPF No. from Labour Detail while printing (the cell is put back after)">EPF No.</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
                 {rows.map((r, i) => {
-                  const epf = epfOf(r);
+                  const epf = r.sheets.find((s) => s.sheet === r.sheet)?.epf;
                   return (
                     <tr key={r.workbook} className={r.on ? "" : "muted"}>
                       <td>
@@ -160,29 +149,11 @@ export function PrintAllBooks({ master, month, copies, user, running, onStarted 
                         )}
                       </td>
                       <td className="num">{r.names.length}</td>
-                      <td>
-                        {epf?.cell ? (
-                          <label className="check small">
-                            <input
-                              type="checkbox"
-                              aria-label={`Fill in the EPF No. on ${bookLabel(r.workbook)}`}
-                              checked={fills(r)}
-                              disabled={running}
-                              onChange={(e) => set(i, { fillEpf: e.target.checked })}
-                            />{" "}
-                            fill in ({epf.cell})
-                          </label>
-                        ) : (
-                          <span className="muted small">—</span>
-                        )}
-                      </td>
                       <td className="small">
                         {r.note ? (
                           <span className="muted">{r.note}</span>
-                        ) : epf && !epf.ok && !fills(r) ? (
-                          <span className="warn-text">⚠ EPF No. not from Labour Detail: fill it in, or fix the card above</span>
                         ) : epf && !epf.ok ? (
-                          <span className="muted">The tool types each EPF No. in</span>
+                          <span className="warn-text">⚠ EPF No. not from Labour Detail: fix it above first</span>
                         ) : null}
                       </td>
                     </tr>

@@ -70,7 +70,6 @@ export function TimeCards({ master, month, user }: Props) {
   const [cell, setCell] = useState("");
   const [text, setText] = useState("");
   const [copies, setCopies] = useState(1);
-  const [fillEpf, setFillEpf] = useState<boolean | null>(null); // null: the default for the card
   const [job, setJob] = useState<PrintJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<string | null>(null); // "67 names from Book2.xlsx (Sheet1, column A)"
@@ -145,9 +144,6 @@ export function TimeCards({ master, month, user }: Props) {
     [text, master.workers],
   );
   const chosen = sheets?.find((s) => s.sheet === sheet);
-  // fill in the EPF No. while printing: offered when the card has an EPF No. cell; on by default
-  // when that cell does not look the EPF number up itself
-  const epfOn = Boolean(chosen?.epf?.cell) && (fillEpf ?? !chosen?.epf?.ok);
   const worked = useMemo(() => {
     const seen = new Set(
       Object.values(month).flatMap((d) =>
@@ -170,7 +166,7 @@ export function TimeCards({ master, month, user }: Props) {
       return;
     setError(null);
     try {
-      setJob(await api.printCards(sheet, cell, names, copies, user, epfOn ? chosen?.epf?.cell : null));
+      setJob(await api.printCards(sheet, cell, names, copies, user));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -307,16 +303,6 @@ export function TimeCards({ master, month, user }: Props) {
             )}
           </div>
         ))}
-        {chosen?.epf?.cell && (
-          <label className="check small tc-fill-epf">
-            <input type="checkbox" checked={epfOn} disabled={running} onChange={(e) => setFillEpf(e.target.checked)} /> Fill in each
-            worker's EPF No. from Labour Detail in {chosen.epf.cell} while printing
-            <span className="muted">
-              {" "}
-              ({chosen.epf.ok ? "the card looks it up already" : "the card does not look it up"}; {chosen.epf.cell} is put back as it was after the run)
-            </span>
-          </label>
-        )}
         <p className="muted small tc-config-note">
           Print area, page setup and printer come from Excel. Check them there before a big run.
         </p>
@@ -483,17 +469,6 @@ export function TimeCards({ master, month, user }: Props) {
               <>
                 ✓ {job.practice ? "Practice run done" : "Printed"}: {job.done}{" "}
                 time card{job.done === 1 ? "" : "s"}.
-                {(job.epf_filled ?? 0) > 0 && (
-                  <>
-                    {" "}EPF No. filled in on {job.epf_filled}.
-                    {job.no_epf?.length ? (
-                      <span className="warn-text">
-                        {" "}No EPF number in Labour Detail (printed blank): {job.no_epf.slice(0, 15).join(", ")}
-                        {job.no_epf.length > 15 ? ` … and ${job.no_epf.length - 15} more` : ""}.
-                      </span>
-                    ) : null}
-                  </>
-                )}
               </>
             )}
           </div>

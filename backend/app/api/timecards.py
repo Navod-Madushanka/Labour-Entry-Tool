@@ -29,7 +29,6 @@ PAUSE = 1.0  # seconds between cards: lets the print queue take each job in turn
 class PrintRequest(BaseModel):
     sheet: str
     cell: str
-    epf_cell: str | None = None  # fill in each worker's EPF No. there (put back after the run)
     names: list[str] = Field(min_length=1, max_length=2000)
     copies: int = Field(1, ge=1, le=5)
     user: str = Field(min_length=1)
@@ -42,7 +41,6 @@ class PrintPart(BaseModel):
     sheet: str
     cell: str
     names: list[str] = Field(min_length=1, max_length=2000)
-    epf_cell: str | None = None
 
 
 class PrintAllRequest(BaseModel):
@@ -66,8 +64,6 @@ class Job(BaseModel):
     left: list[str] = Field(default_factory=list)  # not printed yet, after a stop or an error
     error: str | None = None
     user: str | None = None
-    epf_filled: int = 0  # cards the tool typed the EPF No. on
-    no_epf: list[str] = Field(default_factory=list)  # printed with it blank: none in Labour Detail
 
 
 class _State:
@@ -83,13 +79,9 @@ class _Part:
     """Cards to print from one workbook: its service, card sheet, calling name cell and names."""
 
     def __init__(self, workbook: str | None, service: EntryService, sheet: str, cell: str,
-                 names: list[str], copies: int, epf_cell: str | None = None) -> None:  # fmt: skip
+                 names: list[str], copies: int) -> None:  # fmt: skip
         self.workbook, self.service, self.sheet, self.cell = workbook, service, sheet, cell
-        self.names, self.copies, self.epf_cell = list(names), copies, epf_cell
-
-    def rest(self, names: list[str]) -> _Part:
-        return _Part(self.workbook, self.service, self.sheet, self.cell, names, self.copies,
-                     self.epf_cell)  # fmt: skip
+        self.names, self.copies = list(names), copies
 
 
 def _state(request: Request) -> _State:
@@ -207,11 +199,9 @@ async def start(body: PrintRequest, request: Request) -> Job:
             raise HTTPException(422, f"Not in Labour Detail: {', '.join(missing[:10])}")
         # a time card sheet and a single cell, never a day sheet (422 otherwise), before anything
         await run_service(request, lambda s: s._check_card_target(body.sheet, body.cell))
-        if body.epf_cell:
-            await run_service(request, lambda s: s.check_epf_target(body.sheet, body.cell, body.epf_cell))
         st.stop.clear()
         st.pause.clear()
-        parts = [_Part(None, service, body.sheet, body.cell, body.names, body.copies, body.epf_cell)]
+        parts = [_Part(None, service, body.sheet, body.cell, body.names, body.copies)]
         st.job = Job(running=True, practice=service.mode == "demo", sheet=body.sheet,
                      total=len(body.names), user=body.user)  # fmt: skip
     _launch(request, st, parts)
@@ -237,12 +227,6 @@ async def start_all(body: PrintAllRequest, request: Request) -> Job:
                 service._check_card_target(part.sheet, part.cell)
             except ValueError as exc:
                 raise HTTPException(422, f"{part.workbook}: {exc}") from exc
-            if part.epf_cell:
-                try:
-                    await asyncio.wait_for(request.app.state.get_worker().run(
-                        lambda s, p=part: s.check_epf_target(p.sheet, p.cell, p.epf_cell), service), EXCEL_WAIT)
-                except (ValueError, WorkbookError) as exc:
-                    raise HTTPException(422, f"{part.workbook}: {exc}") from exc
             known = await asyncio.wait_for(
                 request.app.state.get_worker().run(lambda s: {w.calling_name for w in s.master().workers}, service),
                 EXCEL_WAIT,
@@ -250,8 +234,7 @@ async def start_all(body: PrintAllRequest, request: Request) -> Job:
             missing = [n for n in part.names if n not in known]
             if missing:
                 raise HTTPException(422, f"Not in Labour Detail of {part.workbook}: {', '.join(missing[:10])}")
-            parts.append(_Part(part.workbook, service, part.sheet, part.cell, part.names, body.copies,
-                               part.epf_cell))  # fmt: skip
+            parts.append(_Part(part.workbook, service, part.sheet, part.cell, part.names, body.copies))
         st.stop.clear()
         st.pause.clear()
         st.job = Job(running=True, practice=all(p.service.mode == "demo" for p in parts),
@@ -270,9 +253,6 @@ def _run(st: _State, worker, parts: list[_Part]) -> None:
         job.workbook, job.sheet = part.workbook, part.sheet
         try:
             original = worker.call(part.service.timecard_cell, part.sheet, part.cell)
-            # the EPF No. cell's own formula, put back when this card sheet's run ends
-            epf_before = (worker.call(part.service.timecard_formula, part.sheet, part.epf_cell)
-                          if part.epf_cell else None)  # fmt: skip
         except Exception as exc:
             job.error = f"{part.workbook or part.sheet}: {exc}"
             st.left = parts[n:]
@@ -287,12 +267,7 @@ def _run(st: _State, worker, parts: list[_Part]) -> None:
                     job.stopped = True
                     break
                 job.current = name
-                epf = worker.call(part.service.print_timecard, part.sheet, part.cell, name,
-                                  part.copies, part.epf_cell)  # fmt: skip
-                if epf is not None:
-                    job.epf_filled += 1
-                    if not epf:
-                        job.no_epf.append(name)
+                worker.call(part.service.print_timecard, part.sheet, part.cell, name, part.copies)
                 job.printed.append(name)
                 job.done += 1
                 i += 1
@@ -306,13 +281,8 @@ def _run(st: _State, worker, parts: list[_Part]) -> None:
                 worker.call(part.service.restore_timecard_cell, part.sheet, part.cell, original)
             except Exception as exc:
                 job.error = (job.error + " " if job.error else "") + f"Could not put back {part.cell}: {exc}"
-            if part.epf_cell:
-                try:
-                    worker.call(part.service.restore_timecard_formula, part.sheet, part.epf_cell, epf_before)
-                except Exception as exc:
-                    job.error = (job.error + " " if job.error else "") + f"Could not put back {part.epf_cell}: {exc}"
         if job.stopped or job.error:
-            rest = part.rest(part.names[i:])
+            rest = _Part(part.workbook, part.service, part.sheet, part.cell, part.names[i:], part.copies)
             st.left = ([rest] if rest.names else []) + parts[n + 1:]
             break
     job.left = [name for p in st.left for name in p.names]
