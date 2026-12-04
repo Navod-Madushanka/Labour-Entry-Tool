@@ -1,5 +1,20 @@
 # Changelog
 
+## Time cards: the EPF fix for every open workbook (4 Dec 2026)
+
+- New section on Time cards, **EPF No. on the time cards of every open workbook**: **Check every
+  open workbook** lists each workbook's time card sheets with their EPF No. cell and whether it
+  is looked up from Labour Detail (✓), holds something else (⚠ e.g. `=E8`), or is empty.
+  Practice copies and workbooks not connected are listed and skipped.
+- **Fix N cards** (asks first, naming each card): every card flagged gets the Labour Detail
+  lookup in its own EPF No. cell, each in its own workbook, one card after another; one that
+  fails is reported and the others go on. Cards already right are never written to.
+  **Undo all** puts every fixed cell back as it was.
+- Each workbook read or written as its own short job on the Excel thread (no long block).
+  Not while cards are printing.
+- Tests: `test_timecards.py` (two workbooks: only the wrong cards written, a workbook not open
+  reported, undo all), `e2e/timecards-epf-all.cjs`.
+
 ## Time cards: the EPF No. checked, and fixed for that card only (4 Dec 2026)
 
 Seen in one workbook: "Time Card (Internal)" had EPF No. (G1) = `=E8`, the calling name, and

@@ -393,6 +393,20 @@ export interface TimeCardSheet {
   epf?: { cell: string | null; now: string | null; ok: boolean; fix: string | null } | null;
 }
 
+export interface BookCards {
+  workbook: string;
+  practice: boolean;
+  sheets: TimeCardSheet[];
+  note: string | null;
+}
+
+export interface EpfAllResult {
+  workbook: string;
+  sheet: string;
+  fixed: EpfFixed | null;
+  error: string | null;
+}
+
 export interface EpfFixed {
   sheet: string;
   cell: string;
@@ -674,6 +688,9 @@ export const api = {
   saveDescriptions: (descriptions: Record<string, string>) => call<SetupState>("POST", "/api/setup/descriptions", { descriptions }),
   setupOptions: (check_activities: boolean) => call<SetupState>("POST", "/api/setup/options", { check_activities }),
   timecards: () => call<TimeCardSheet[]>("GET", "/api/timecards"),
+  epfAll: () => call<BookCards[]>("GET", "/api/timecards/epf/all"),
+  epfFixAll: (items: { workbook: string; sheet: string; cell: string; undo?: EpfFixed }[]) =>
+    call<EpfAllResult[]>("POST", "/api/timecards/epf/all", { items }),
   fixTimecardEpf: (sheet: string, cell: string, undo?: EpfFixed) =>
     call<EpfFixed | null>("POST", "/api/timecards/epf", { sheet, cell, undo: undo ?? null }),
   timecardList: (file: File) => send<{ names: string[]; source: string }>("/api/timecards/list", file),

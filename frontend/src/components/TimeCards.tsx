@@ -8,6 +8,7 @@ import {
   type Worker,
 } from "../api";
 import type { Month } from "../history";
+import { EpfAllBooks } from "./EpfAllBooks";
 
 const norm = (v: unknown) =>
   String(v ?? "")
@@ -306,6 +307,7 @@ export function TimeCards({ master, month, user }: Props) {
         </p>
         </fieldset>
       )}
+      {sheets && <EpfAllBooks running={running} onChanged={() => void reloadSheets()} />}
 
       <div className="field">
         <label htmlFor="tc-names">Workers to print</label>

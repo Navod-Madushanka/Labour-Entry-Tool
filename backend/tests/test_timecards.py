@@ -257,3 +257,69 @@ def test_epf_fixed_on_that_card_only_and_undone(small_snapshot, tmp_path):
         assert c.post("/api/timecards/epf", json={"sheet": "1", "cell": "E8"}).status_code == 422
         bad = {**r, "cell": "A1"}
         assert c.post("/api/timecards/epf", json={"sheet": "Time Card (Internal)", "cell": "E8", "undo": bad}).status_code == 422
+
+
+def _card_book(small_snapshot, cards, writes):
+    """A live workbook (stand-in) whose time cards are ``cards`` (formulas by cell)."""
+    from app.excel.fake_adapter import FakeWorkbook
+
+    fake = FakeWorkbook(small_snapshot)
+    fake.all_sheet_names = lambda: ["Labour Detail", "1", *cards]
+    fake.card_block = lambda s: (grid(10, 10, cards[s]), grid(10, 10, cards[s]))
+    fake.calling_name_cell = lambda s: (find_input_cell(*fake.card_block(s)) or "D8", None)
+
+    def set_formula(sheet, cell, formula):
+        writes.append((id(cards), sheet, cell, formula))
+        if formula:
+            cards[sheet][cell] = formula
+        else:
+            cards[sheet].pop(cell, None)
+        return formula or None
+
+    fake.set_formula = set_formula
+    return fake
+
+
+def test_epf_checked_and_fixed_in_every_open_workbook(small_snapshot, tmp_path):
+    from app.api.setup import Book
+    from app.audit.backups import BackupManager
+    from app.audit.store import AuditStore
+    from app.service import EntryService
+
+    writes = []
+    company = {  # like the workbook seen: both cards wrong
+        "Time Card (Internal)": {"B1": "EPF No.", "G1": "=E8", "B2": "NIC No.", "D2": "=x",
+                                 "B8": "Calling Name", "E8": "AAA-01"},
+        "Time Card (External)": {"B1": "EPF No.", "B2": "NIC No.", "D2": "=x", "B8": "Calling Name"},
+    }  # fmt: skip
+    supply = {"Time Card (Internal)": {"B1": "EPF No.", "G1": LOOKUP, "B8": "Calling Name"}}  # right
+    cfg = Config(month="2026-10")
+
+    def service(cards):
+        fake = _card_book(small_snapshot, cards, writes)
+        return EntryService(lambda: fake, cfg, AuditStore(), BackupManager(tmp_path / "b"))
+
+    app = create_app(cfg)
+    with TestClient(app) as c:
+        books = app.state.session.books
+        books["Company.xlsb"] = Book("Company.xlsb", None, "live", service(company))
+        books["Supply.xlsb"] = Book("Supply.xlsb", None, "live", service(supply))
+        listed = {b["workbook"]: b for b in c.get("/api/timecards/epf/all").json()}
+        comp = {s["sheet"]: s["epf"] for s in listed["Company.xlsb"]["sheets"]}
+        assert comp["Time Card (Internal)"]["ok"] is False and comp["Time Card (External)"]["cell"] == "D1"
+        assert listed["Supply.xlsb"]["sheets"][0]["epf"]["ok"] is True
+        # fix every flagged card, each in its own workbook
+        items = [{"workbook": "Company.xlsb", "sheet": "Time Card (Internal)", "cell": "E8"},
+                 {"workbook": "Company.xlsb", "sheet": "Time Card (External)", "cell": "D8"},
+                 {"workbook": "Gone.xlsb", "sheet": "Time Card (Internal)", "cell": "E8"}]  # fmt: skip
+        res = c.post("/api/timecards/epf/all", json={"items": items}).json()
+        assert [r["fixed"]["cell"] if r["fixed"] else r["error"] for r in res] == ["G1", "D1", "Not open in the tool."]
+        assert company["Time Card (External)"]["D1"] == LOOKUP.replace("$E$8", "$D$8")
+        assert [w[1:3] for w in writes] == [("Time Card (Internal)", "G1"), ("Time Card (External)", "D1")]
+        assert all(w[0] == id(company) for w in writes)  # Supply's card (right already) untouched
+        listed = {b["workbook"]: b for b in c.get("/api/timecards/epf/all").json()}
+        assert all(s["epf"]["ok"] for b in listed.values() for s in b["sheets"])
+        # undo all: back as they were
+        undo = [{**i, "undo": r["fixed"]} for i, r in zip(items[:2], res[:2], strict=True)]
+        assert all(r["error"] is None for r in c.post("/api/timecards/epf/all", json={"items": undo}).json())
+        assert company["Time Card (Internal)"]["G1"] == "=E8" and "D1" not in company["Time Card (External)"]

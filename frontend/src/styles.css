@@ -1682,3 +1682,10 @@ button.sup-cal-cell { cursor: pointer; } button.sup-cal-cell:hover { outline: 2p
 /* Supervisors: date range filter */
 .sup-range { display: flex; gap: 8px; flex-wrap: wrap; }
 .sup-range input[type="date"] { min-width: 0; height: 33px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }
+
+/* Time cards: the EPF No. of every open workbook's cards */
+.tc-epf-all { margin: 12px 0; padding: 12px 14px; }
+.tc-epf-all .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.tc-epf-all h3 { margin: 0; }
+.tc-epf-all .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.tc-epf-table code { font-size: 12px; }
