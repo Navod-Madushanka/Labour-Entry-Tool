@@ -1,5 +1,19 @@
 # Changelog
 
+## Time cards: the EPF fix in one step (4 Dec 2026)
+
+Simpler, as asked ("can't we just fix the Excel sheet formula in one go?"):
+
+- **Taken out**: filling in the EPF No. while printing (reverted), the per-card EPF banner and the
+  "Check every open workbook" table.
+- **Now**: when Time cards opens, every open workbook's cards are checked by themselves. Cards
+  whose EPF No. does not look the number up in Labour Detail are named in one banner ("The EPF No.
+  on 2 time cards will not print the worker's EPF number (Company · Time Card (Internal), …)")
+  with one button, **Fix all 2** (asks first). Each gets the Labour Detail lookup in its own EPF
+  No. cell, in its own workbook; nothing else is changed. Then "✓ EPF No. fixed on 2 time cards"
+  with **Undo**. When every card is right, nothing is shown.
+- Test: `e2e/timecards-epf-all.cjs` (rewritten; the single-card test removed).
+
 ## Time cards: print for every open workbook (4 Dec 2026)
 
 - New section on Time cards, **Print for every open workbook**: **Set up a run for every
