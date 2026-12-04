@@ -1,5 +1,22 @@
 # Changelog
 
+## Time cards: fill in the EPF No. while printing (4 Dec 2026)
+
+- For a card with an EPF No. cell, the Time cards page offers **Fill in each worker's EPF No. from
+  Labour Detail in <cell> while printing**: for each card the tool types that worker's EPF number
+  (from Labour Detail's EPF No column) into the card's EPF No. cell beside the calling name, then
+  Excel prints. When the run ends (done, stopped or failed), the cell gets back what it held (its
+  own formula): the workbook is left as it was.
+- On by default when the card does not look the EPF number up itself, off when it does; the
+  choice can be changed. In **Print for every open workbook** each workbook has its own EPF No.
+  tick, with the same default, and the question before printing says where it is filled in.
+- After the run: "EPF No. filled in on N", and the workers with no EPF number in Labour Detail
+  (their card printed with it blank).
+- Only the card's own EPF No. cell (the one beside "EPF No.") can be filled in: never the calling
+  name cell, another cell or a day sheet. Practice copies: nothing is written.
+- Tests: `test_timecards.py` (the EPF typed per card, blank reported, the cell's formula put back,
+  a wrong cell refused), `e2e/timecards-fill-epf.cjs`.
+
 ## Time cards: print for every open workbook (4 Dec 2026)
 
 - New section on Time cards, **Print for every open workbook**: **Set up a run for every

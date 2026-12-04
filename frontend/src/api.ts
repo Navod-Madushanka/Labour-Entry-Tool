@@ -420,6 +420,8 @@ export interface PrintJob {
   sheet: string | null;
   workbook?: string | null; // the workbook being printed from (a run over several)
   workbooks?: number;
+  epf_filled?: number; // cards the tool typed the EPF No. on
+  no_epf?: string[]; // printed with it blank: no EPF number in Labour Detail
   total: number;
   done: number;
   current: string | null;
@@ -696,9 +698,10 @@ export const api = {
   fixTimecardEpf: (sheet: string, cell: string, undo?: EpfFixed) =>
     call<EpfFixed | null>("POST", "/api/timecards/epf", { sheet, cell, undo: undo ?? null }),
   timecardList: (file: File) => send<{ names: string[]; source: string }>("/api/timecards/list", file),
-  printCards: (sheet: string, cell: string, names: string[], copies: number, user: string) =>
-    call<PrintJob>("POST", "/api/timecards/print", { sheet, cell, names, copies, user }),
-  printAllCards: (parts: { workbook: string; sheet: string; cell: string; names: string[] }[], copies: number, user: string) =>
+  // epfCell: the card's EPF No. cell, filled in with each worker's EPF number (put back after)
+  printCards: (sheet: string, cell: string, names: string[], copies: number, user: string, epfCell?: string | null) =>
+    call<PrintJob>("POST", "/api/timecards/print", { sheet, cell, names, copies, user, epf_cell: epfCell ?? null }),
+  printAllCards: (parts: { workbook: string; sheet: string; cell: string; names: string[]; epf_cell?: string | null }[], copies: number, user: string) =>
     call<PrintJob>("POST", "/api/timecards/print-all", { parts, copies, user }),
   printJob: () => call<PrintJob>("GET", "/api/timecards/job"),
   stopPrinting: () => call<PrintJob>("POST", "/api/timecards/stop"),

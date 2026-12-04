@@ -77,6 +77,7 @@ class FakeWorkbook:
         self.grids = {d.header.sheet: grid_from_day(d, self.template) for d in snapshot.days}
         self.busy_failures = 0  # the next N write_ranges calls raise WorkbookBusyError
         self.printed: list[tuple[str, str, int]] = []
+        self.card_extras: list[tuple[str, str, dict]] = []  # other card cells filled per worker
         self.batches: list[list[RangeWrite]] = []
         self.saves = 0
         self.copies: list[Path] = []
@@ -154,8 +155,14 @@ class FakeWorkbook:
     def set_formula(self, sheet: str, cell: str, formula: str | None) -> str | None:
         return formula
 
-    def print_card(self, sheet: str, cell: str, calling_name: str, copies: int = 1) -> None:
+    def print_card(self, sheet: str, cell: str, calling_name: str, copies: int = 1,
+                   extra: dict | None = None) -> None:  # fmt: skip
         self.printed.append((sheet, calling_name, copies))
+        if extra:
+            self.card_extras.append((sheet, calling_name, dict(extra)))
+
+    def cell_formula(self, sheet: str, cell: str) -> str | None:
+        return None
 
     def save(self) -> None:
         self.saves += 1

@@ -189,6 +189,15 @@ class MedicalResult(BaseModel):
     error: str | None = None
 
 
+def epf_text(value: CellValue) -> str:
+    """An EPF number as it is written on a card: 1234.0 -> "1234"; blank -> ""."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value).strip()
+
+
 class EpfCheck(BaseModel):
     """The card's EPF No. cell (app/timecards.find_epf_cell)."""
 
@@ -1312,11 +1321,43 @@ class EntryService:
         if not re.fullmatch(r"[A-Z]{1,3}[1-9]\d{0,4}", cell):
             raise ValueError(f"{cell!r} is not a single cell like E8.")
 
-    def print_timecard(self, sheet: str, cell: str, calling_name: str, copies: int = 1) -> None:
+    def print_timecard(self, sheet: str, cell: str, calling_name: str, copies: int = 1,
+                       epf_cell: str | None = None) -> str | None:  # fmt: skip
+        """Print one card. ``epf_cell``: the card's EPF No. cell, filled in by the tool with this
+        worker's EPF number from Labour Detail (for a card that does not look it up). Returns the
+        EPF number written ("" when Labour Detail has none), None when not asked."""
         self._check_card_target(sheet, cell)
-        if calling_name not in {w.calling_name for w in self.master().workers}:
+        worker = next((w for w in self.master().workers if w.calling_name == calling_name), None)
+        if worker is None:
             raise KeyError(f"{calling_name} is not in Labour Detail.")
-        self.workbook.print_card(sheet, cell, calling_name, copies)
+        if not epf_cell:
+            self.workbook.print_card(sheet, cell, calling_name, copies)
+            return None
+        epf = epf_text(worker.epf)
+        self.workbook.print_card(sheet, cell, calling_name, copies, extra={epf_cell: epf or None})
+        return epf
+
+    def check_epf_target(self, sheet: str, cell: str, epf_cell: str) -> None:
+        """Only the card's own EPF No. cell (found beside its "EPF No." label) may be filled in."""
+        self._check_card_target(sheet, cell)
+        self._check_card_target(sheet, epf_cell)
+        if epf_cell == cell:
+            raise ValueError("The EPF No. cell cannot be the calling name cell.")
+        if self.mode == "demo":
+            return
+        check = self._epf_check(sheet, cell)
+        if check is None or check.cell != epf_cell:
+            raise ValueError(f'{epf_cell} is not the EPF No. cell of {sheet} (beside "EPF No.").')
+
+    def timecard_formula(self, sheet: str, cell: str) -> str | None:
+        """What a card cell holds as typed (its formula), to put back after a run."""
+        self._check_card_target(sheet, cell)
+        return None if self.mode == "demo" else self.workbook.cell_formula(sheet, cell)
+
+    def restore_timecard_formula(self, sheet: str, cell: str, before: str | None) -> None:
+        self._check_card_target(sheet, cell)
+        if self.mode != "demo":
+            self.workbook.set_formula(sheet, cell, before)
 
     def timecard_cell(self, sheet: str, cell: str) -> CellValue:
         self._check_card_target(sheet, cell)
