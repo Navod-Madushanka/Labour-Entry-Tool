@@ -128,3 +128,76 @@ def names_from_file(filename: str, data: bytes, known: set[str]) -> tuple[list[s
             names.append(str(value).strip())
     letter = chr(ord("A") + col) if col < 26 else f"column {col + 1}"
     return names, f"{sheet + ', ' if sheet else ''}column {letter}"
+
+
+# --- The card's EPF No.: looked up from Labour Detail, or not -----------------------------------
+# Seen in a workbook: "Time Card (Internal)" had EPF No. = the calling name cell (=E8), and
+# "Time Card (External)" had no EPF formula at all, while Labour Detail's EPF column held every
+# worker's EPF number. Printed cards then showed the calling name, or nothing.
+
+EPF_LABEL = re.compile(r"^\s*e\.?p\.?f\b", re.I)
+NIC_LABEL = re.compile(r"^\s*n\.?i\.?c\b", re.I)
+
+
+def _a1(cell: str) -> tuple[int, int]:
+    col, row = re.match(r"([A-Z]+)(\d+)", cell).groups()
+    return int(row) - 1, _col(col + "1")
+
+
+def _value_right_of(values, formulas, r: int, c: int) -> int | None:
+    """The column of the first cell right of a label that holds a value or a formula."""
+    row = values[r] if r < len(values) else []
+    frow = formulas[r] if r < len(formulas) else []
+    for cc in range(c + 1, max(len(row), len(frow))):
+        f = frow[cc] if cc < len(frow) else None
+        v = row[cc] if cc < len(row) else None
+        if (isinstance(f, str) and f.startswith("=")) or str(v or "").strip():
+            return cc
+    return None
+
+
+def find_epf_cell(
+    values: Sequence[Sequence[object]],
+    formulas: Sequence[Sequence[object]],
+    input_cell: str,
+    master_sheet: str,
+    epf_col: str,
+    master_rows: tuple[int, int],
+) -> dict | None:
+    """The card's EPF No. cell, what it holds, whether it looks the EPF number up in Labour Detail,
+    and the formula that would. None: the card has no "EPF No." label (nothing to check)."""
+    label = None
+    for r, row in enumerate(values):
+        for c, v in enumerate(row):
+            if isinstance(v, str) and EPF_LABEL.match(v):
+                label = (r, c)
+                break
+        if label:
+            break
+    if label is None:
+        return None
+    r, c = label
+    col = _value_right_of(values, formulas, r, c)
+    if col is None:  # nothing beside the label: the column the card's NIC No. value is in
+        for rr in (r + 1, r - 1, r + 2):
+            row = values[rr] if 0 <= rr < len(values) else []
+            nic = next((cc for cc, v in enumerate(row) if isinstance(v, str) and NIC_LABEL.match(v)), None)
+            if nic is not None and (col := _value_right_of(values, formulas, rr, nic)) is not None:
+                break
+    if col is None:
+        return {"cell": None, "now": None, "ok": False, "fix": None}
+    cell = f"{index_to_col(col + 1)}{r + 1}"
+    f = formulas[r][col] if r < len(formulas) and col < len(formulas[r]) else None
+    now = f if isinstance(f, str) and f.startswith("=") else (values[r][col] if col < len(values[r]) else None)
+    idx = _col(epf_col + "1") + 1  # H -> 8
+    text = str(now or "").replace(" ", "").upper()
+    sheet = master_sheet.replace(" ", "").upper()
+    ok = isinstance(now, str) and sheet in text and bool(
+        re.search(rf"!\$?A\$?\d+:\$?{epf_col}\$?\d+,{idx}(,|\))", text)
+        or re.search(rf"!\$?{epf_col}\$?\d+:\$?{epf_col}\$?\d+", text)
+    )
+    ir, ic = _a1(input_cell)
+    ref = f"${index_to_col(ic + 1)}${ir + 1}"
+    lo, hi = master_rows
+    fix = f"=IFERROR(VLOOKUP({ref},'{master_sheet}'!$A${lo}:${epf_col}${hi},{idx},0),\"\")"
+    return {"cell": cell, "now": None if now in (None, "") else str(now), "ok": ok, "fix": None if ok else fix}

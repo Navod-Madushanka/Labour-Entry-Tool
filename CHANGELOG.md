@@ -1,5 +1,24 @@
 # Changelog
 
+## Time cards: the EPF No. checked, and fixed for that card only (4 Dec 2026)
+
+Seen in one workbook: "Time Card (Internal)" had EPF No. (G1) = `=E8`, the calling name, and
+"Time Card (External)" had no EPF formula at all, while Labour Detail's EPF No column (H) held
+the EPF numbers (different from the calling names). Printed cards showed the calling name, or
+nothing.
+
+- The Time cards page now checks each card's EPF No. cell (beside the "EPF No." label; when
+  empty, in the column of the card's NIC No. value). When it does not look up Labour Detail's
+  EPF No column, a warning says what the cell holds, with **Fix the EPF formula**: the tool puts
+  `=IFERROR(VLOOKUP(<calling name cell>,'Labour Detail'!$A$3:$H$502,8,0),"")` into that one cell
+  of that card. Other cards, other workbooks and the day sheets are not touched; a card that is
+  already right is never written to. **Undo** puts back what the cell held.
+- A card that is fine shows "✓ EPF No. comes from Labour Detail". A workbook whose cards have no
+  "EPF No." label shows nothing.
+- Not while cards are printing. Practice copies are not changed.
+- Tests: `test_timecards.py` (finding and checking the cell; fix and undo touch that cell only;
+  never a day sheet), `e2e/timecards-epf.cjs`.
+
 ## Excel closing on a fourth workbook, and a full disk (30 Nov 2026)
 
 From a log of an office PC (8 GB): Excel closed 1.6 s after the tool asked it to open a fourth

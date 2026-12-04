@@ -389,6 +389,15 @@ export interface TimeCardSheet {
   current: CellValue;
   practice: boolean;
   note: string | null;
+  // the card's EPF No. cell: looked up from Labour Detail (ok), or not (fix: the formula that would)
+  epf?: { cell: string | null; now: string | null; ok: boolean; fix: string | null } | null;
+}
+
+export interface EpfFixed {
+  sheet: string;
+  cell: string;
+  before: string | null;
+  now: string | null;
 }
 
 export interface PrintJob {
@@ -665,6 +674,8 @@ export const api = {
   saveDescriptions: (descriptions: Record<string, string>) => call<SetupState>("POST", "/api/setup/descriptions", { descriptions }),
   setupOptions: (check_activities: boolean) => call<SetupState>("POST", "/api/setup/options", { check_activities }),
   timecards: () => call<TimeCardSheet[]>("GET", "/api/timecards"),
+  fixTimecardEpf: (sheet: string, cell: string, undo?: EpfFixed) =>
+    call<EpfFixed | null>("POST", "/api/timecards/epf", { sheet, cell, undo: undo ?? null }),
   timecardList: (file: File) => send<{ names: string[]; source: string }>("/api/timecards/list", file),
   printCards: (sheet: string, cell: string, names: string[], copies: number, user: string) =>
     call<PrintJob>("POST", "/api/timecards/print", { sheet, cell, names, copies, user }),

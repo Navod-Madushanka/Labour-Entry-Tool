@@ -148,6 +148,12 @@ class FakeWorkbook:
     def set_cell(self, sheet: str, cell: str, value: CellValue) -> None:
         pass
 
+    def card_block(self, sheet: str) -> tuple[list, list]:
+        return [], []
+
+    def set_formula(self, sheet: str, cell: str, formula: str | None) -> str | None:
+        return formula
+
     def print_card(self, sheet: str, cell: str, calling_name: str, copies: int = 1) -> None:
         self.printed.append((sheet, calling_name, copies))
 

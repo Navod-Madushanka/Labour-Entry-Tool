@@ -8,7 +8,7 @@ from app.api import setup as setup_api
 from app.config import Config
 from app.excel.fake_adapter import save_snapshot
 from app.main import create_app
-from app.timecards import find_input_cell, time_card_sheets
+from app.timecards import find_epf_cell, find_input_cell, time_card_sheets
 
 
 def grid(rows: int, cols: int, cells: dict[str, object]) -> list[list[object]]:
@@ -63,7 +63,7 @@ def test_print_job_in_practice_mode(small_snapshot, tmp_path, monkeypatch):
     with TestClient(app) as c:
         sheets = c.get("/api/timecards").json()
         assert sheets[0] == {"sheet": "Time Card (Internal)", "cell": "E8", "current": None,
-                             "practice": True, "note": None}  # fmt: skip
+                             "practice": True, "note": None, "epf": None}  # fmt: skip
         body = {"sheet": "Time Card (Internal)", "cell": "E8", "names": ["INB-01", "INC-02"],
                 "user": "Clerk"}  # fmt: skip
         job = c.post("/api/timecards/print", json=body).json()
@@ -181,3 +181,79 @@ def test_names_from_csv_and_errors():
         names_from_file("list.csv", b"a\r\nb\r\n", KNOWN)
     with pytest.raises(ValueError, match=r"\.xlsx"):
         names_from_file("list.xls", b"x", KNOWN)
+
+
+# --- the card's EPF No. (seen: Internal had =E8, the calling name; External had no formula) ------
+
+LOOKUP = "=IFERROR(VLOOKUP($E$8,'Labour Detail'!$A$3:$H$502,8,0),\"\")"
+
+
+def test_epf_cell_found_and_checked():
+    internal = grid(10, 10, {"B1": "EPF No.", "G1": "=E8", "B2": "NIC No.", "D2": "=x",
+                             "B8": "Calling Name", "E8": "AAA-01"})  # fmt: skip
+    vals = grid(10, 10, {"B1": "EPF No.", "G1": "AAA-01", "B2": "NIC No.", "D2": "N",
+                         "B8": "Calling Name", "E8": "AAA-01"})  # fmt: skip
+    e = find_epf_cell(vals, internal, "E8", "Labour Detail", "H", (3, 502))
+    assert e == {"cell": "G1", "now": "=E8", "ok": False, "fix": LOOKUP}
+    # External: nothing beside the label: the column of the NIC No. value
+    ext = grid(10, 10, {"B1": "EPF No.", "B2": "NIC No.", "D2": "=x", "B8": "Calling Name"})
+    e = find_epf_cell(ext, ext, "D8", "Labour Detail", "H", (3, 502))
+    assert e["cell"] == "D1" and e["now"] is None and not e["ok"] and "$D$8" in e["fix"]
+    # already looked up (any spacing): fine, nothing to fix
+    good = grid(10, 10, {"B1": "EPF No.", "G1": LOOKUP.replace(",", ", "), "B8": "Calling Name"})
+    assert find_epf_cell(good, good, "E8", "Labour Detail", "H", (3, 502))["ok"] is True
+    # a number typed in by hand does not change with the worker: not fine
+    typed = grid(10, 10, {"B1": "EPF No:", "G1": 1234, "B8": "Calling Name"})
+    assert find_epf_cell(typed, typed, "E8", "Labour Detail", "H", (3, 502))["ok"] is False
+    # no "EPF No." label: nothing to check
+    assert find_epf_cell(grid(5, 5, {"B1": "Name"}), grid(5, 5, {}), "E8", "Labour Detail", "H", (3, 502)) is None
+
+
+def test_epf_fixed_on_that_card_only_and_undone(small_snapshot, tmp_path):
+    from app.audit.backups import BackupManager
+    from app.audit.store import AuditStore
+    from app.excel.fake_adapter import FakeWorkbook
+    from app.service import EntryService
+
+    fake = FakeWorkbook(small_snapshot)
+    cards = {  # made-up cards as in the workbook seen: (formulas by cell)
+        "Time Card (Internal)": {"B1": "EPF No.", "G1": "=E8", "B2": "NIC No.", "D2": "=x",
+                                 "B8": "Calling Name", "E8": "AAA-01"},
+        "Time Card (External)": {"B1": "EPF No.", "B2": "NIC No.", "D2": "=x", "B8": "Calling Name"},
+        "Time Card (Other)": {"B1": "EPF No.", "G1": LOOKUP, "B8": "Calling Name"},
+    }  # fmt: skip
+    writes = []
+    fake.all_sheet_names = lambda: ["Labour Detail", "1", *cards]
+    fake.card_block = lambda s: (grid(10, 10, cards[s]), grid(10, 10, cards[s]))
+    fake.calling_name_cell = lambda s: (find_input_cell(*fake.card_block(s)) or "D8", None)
+
+    def set_formula(sheet, cell, formula):
+        writes.append((sheet, cell, formula))
+        if formula:
+            cards[sheet][cell] = formula
+        else:
+            cards[sheet].pop(cell, None)
+        return formula or None
+
+    fake.set_formula = set_formula
+    cfg = Config(month="2026-10")
+    app = create_app(cfg, service_factory=lambda c: EntryService(lambda: fake, c, AuditStore(), BackupManager(tmp_path / "b")))
+    with TestClient(app) as c:
+        listed = {s["sheet"]: s for s in c.get("/api/timecards").json()}
+        assert listed["Time Card (Internal)"]["epf"] == {"cell": "G1", "now": "=E8", "ok": False, "fix": LOOKUP}
+        assert listed["Time Card (External)"]["epf"]["cell"] == "D1"
+        assert listed["Time Card (Other)"]["epf"]["ok"] is True
+        r = c.post("/api/timecards/epf", json={"sheet": "Time Card (Internal)", "cell": "E8"}).json()
+        assert r == {"sheet": "Time Card (Internal)", "cell": "G1", "before": "=E8", "now": LOOKUP}
+        assert writes == [("Time Card (Internal)", "G1", LOOKUP)]  # one cell of that card, nothing else
+        assert c.get("/api/timecards").json()[0]["epf"]["ok"] is True
+        # a card that is fine is not written to
+        c.post("/api/timecards/epf", json={"sheet": "Time Card (Other)", "cell": "E8"})
+        assert len(writes) == 1
+        # undo: back as it was
+        c.post("/api/timecards/epf", json={"sheet": "Time Card (Internal)", "cell": "E8", "undo": r})
+        assert cards["Time Card (Internal)"]["G1"] == "=E8"
+        # never a day sheet, never another cell
+        assert c.post("/api/timecards/epf", json={"sheet": "1", "cell": "E8"}).status_code == 422
+        bad = {**r, "cell": "A1"}
+        assert c.post("/api/timecards/epf", json={"sheet": "Time Card (Internal)", "cell": "E8", "undo": bad}).status_code == 422

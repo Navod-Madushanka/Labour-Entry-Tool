@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
+  type EpfFixed,
   type Master,
   type PrintJob,
   type TimeCardSheet,
@@ -71,6 +72,23 @@ export function TimeCards({ master, month, user }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<string | null>(null); // "67 names from Book2.xlsx (Sheet1, column A)"
   const [over, setOver] = useState(false);
+  const [epfFixed, setEpfFixed] = useState<EpfFixed | null>(null); // the last fix, for "Undo"
+  const [epfBusy, setEpfBusy] = useState(false);
+  const reloadSheets = () => api.timecards().then(setSheets);
+  const fixEpf = async (undo?: EpfFixed) => {
+    if (!chosen?.cell) return;
+    setEpfBusy(true);
+    setError(null);
+    try {
+      const r = await api.fixTimecardEpf(chosen.sheet, chosen.cell, undo);
+      setEpfFixed(undo ? null : r);
+      await reloadSheets();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setEpfBusy(false);
+    }
+  };
   const fileInput = useRef<HTMLInputElement>(null);
 
   // A file of calling names (the order of the file is the print order): its names fill the list.
@@ -244,6 +262,45 @@ export function TimeCards({ master, month, user }: Props) {
             />
           </div>
         </div>
+        {chosen?.epf && (chosen.epf.ok ? (
+          <p className="small tc-epf ok-text">
+            ✓ EPF No. ({chosen.epf.cell}) comes from Labour Detail
+            {epfFixed?.sheet === chosen.sheet && (
+              <>
+                {" "}· fixed just now.{" "}
+                <button className="link small" disabled={epfBusy || running} onClick={() => fixEpf(epfFixed)}>
+                  Undo
+                </button>
+              </>
+            )}
+          </p>
+        ) : (
+          <div className="banner WARN tc-epf" role="alert">
+            <p>
+              <b>The EPF No. on this card will not be the worker's EPF number.</b>{" "}
+              {chosen.epf.cell
+                ? chosen.epf.now
+                  ? <>Its cell {chosen.epf.cell} holds <code>{chosen.epf.now}</code>{chosen.epf.now.replace(/\$/g, "").toUpperCase() === `=${chosen.cell}` ? " (the calling name, not the EPF number)" : ""}, not the EPF No column of Labour Detail.</>
+                  : <>Its cell {chosen.epf.cell} is empty: nothing fills it.</>
+                : <>No cell for it was found next to the "EPF No." label.</>}
+            </p>
+            {chosen.epf.cell && chosen.epf.fix ? (
+              <>
+                <p className="small">
+                  Fix: the tool puts <code>{chosen.epf.fix}</code> in {chosen.epf.cell} of <b>{chosen.sheet}</b> only (one cell of
+                  this card; other cards, other workbooks and the day sheets are not touched). Save the workbook after.
+                </p>
+                <div className="actions">
+                  <button className="primary small" disabled={epfBusy || running} onClick={() => fixEpf()}>
+                    {epfBusy ? "Fixing…" : "Fix the EPF formula"}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="small">In Excel, put the EPF lookup in the cell beside "EPF No." on this card.</p>
+            )}
+          </div>
+        ))}
         <p className="muted small tc-config-note">
           Print area, page setup and printer come from Excel. Check them there before a big run.
         </p>

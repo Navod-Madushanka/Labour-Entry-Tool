@@ -189,12 +189,29 @@ class MedicalResult(BaseModel):
     error: str | None = None
 
 
+class EpfCheck(BaseModel):
+    """The card's EPF No. cell (app/timecards.find_epf_cell)."""
+
+    cell: str | None  # None: no cell found beside the "EPF No." label
+    now: str | None = None  # what it holds: a formula, or a typed value
+    ok: bool  # looks the EPF number up in Labour Detail
+    fix: str | None = None  # the formula that would
+
+
+class EpfFixed(BaseModel):
+    sheet: str
+    cell: str
+    before: str | None  # for "Undo"
+    now: str | None
+
+
 class TimeCardSheet(BaseModel):
     sheet: str
     cell: str | None  # where the calling name is typed (found next to the "Calling Name" label)
     current: CellValue = None
     practice: bool = False
     note: str | None = None  # why the cell could not be found, for the page
+    epf: EpfCheck | None = None  # the card's EPF No.: looked up from Labour Detail, or not
 
 
 class Status(BaseModel):
@@ -1246,8 +1263,47 @@ class EntryService:
                 )
                 continue
             note = None if cell else 'No "Calling Name" label found: type the cell yourself.'
-            out.append(TimeCardSheet(sheet=name, cell=cell, current=current, note=note))
+            out.append(TimeCardSheet(sheet=name, cell=cell, current=current, note=note,
+                                     epf=self._epf_check(name, cell)))  # fmt: skip
         return out
+
+    def _epf_check(self, sheet: str, input_cell: str | None) -> EpfCheck | None:
+        """Whether this card's EPF No. comes from Labour Detail (never stops the list)."""
+        from app.timecards import find_epf_cell
+
+        if not input_cell:
+            return None
+        t = self.template
+        try:
+            values, formulas = self.workbook.card_block(sheet)
+        except WorkbookError:
+            return None
+        found = find_epf_cell(values, formulas, input_cell, t.master_sheet, t.master_cols.epf,
+                              tuple(t.master_rows))  # fmt: skip
+        return EpfCheck(**found) if found else None
+
+    def fix_timecard_epf(self, sheet: str, input_cell: str) -> EpfFixed:
+        """Put the Labour Detail lookup into this one card's EPF No. cell: one cell of one time
+        card sheet, nothing else (other cards, other workbooks and the day sheets untouched)."""
+        self._check_card_target(sheet, input_cell)
+        if self.mode == "demo":
+            raise ValueError("Practice copy: the time cards are not changed.")
+        check = self._epf_check(sheet, input_cell)
+        if check is None or check.cell is None:
+            raise ValueError(f'No "EPF No." cell found on {sheet}: put the formula in by hand.')
+        if check.ok or not check.fix:
+            return EpfFixed(sheet=sheet, cell=check.cell, before=check.now, now=check.now)
+        now = self.workbook.set_formula(sheet, check.cell, check.fix)
+        log.info("time card %s: EPF No. %s %s -> %s", sheet, check.cell, check.now, now)
+        return EpfFixed(sheet=sheet, cell=check.cell, before=check.now, now=now)
+
+    def undo_timecard_epf(self, sheet: str, input_cell: str, cell: str, before: str | None) -> None:
+        """Put back what the EPF No. cell held before the fix (that cell only)."""
+        self._check_card_target(sheet, input_cell)
+        check = self._epf_check(sheet, input_cell)
+        if check is None or check.cell != cell:
+            raise ValueError(f"{cell} is not the EPF No. cell of {sheet}.")
+        self.workbook.set_formula(sheet, cell, before)
 
     def _check_card_target(self, sheet: str, cell: str) -> None:
         # Only a time card sheet's single input cell: never a day sheet or Labour Detail.

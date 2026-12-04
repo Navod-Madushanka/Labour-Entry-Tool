@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from app.api.entries import run_service
 from app.excel.adapter import WorkbookError
-from app.service import EntryService, TimeCardSheet
+from app.service import EntryService, EpfFixed, TimeCardSheet
 from app.timecards import MAX_LIST_BYTES, names_from_file
 
 router = APIRouter(prefix="/api/timecards")
@@ -66,6 +66,25 @@ def _state(request: Request) -> _State:
 @router.get("", response_model=list[TimeCardSheet])
 async def sheets(request: Request) -> list[TimeCardSheet]:
     return await run_service(request, lambda s: s.timecard_sheets())
+
+
+class EpfRequest(BaseModel):
+    sheet: str
+    cell: str  # the card's calling name cell (the lookup's key)
+    undo: EpfFixed | None = None  # put back what the fix replaced
+
+
+@router.post("/epf", response_model=EpfFixed | None)
+async def fix_epf(body: EpfRequest, request: Request) -> EpfFixed | None:
+    """The card's EPF No. looked up from Labour Detail (one cell of that one card sheet), or that
+    cell put back as it was (undo)."""
+    if _state(request).job.running:
+        raise HTTPException(409, "Cards are printing: wait until they are done.")
+    if body.undo is not None:
+        u = body.undo
+        await run_service(request, lambda s: s.undo_timecard_epf(body.sheet, body.cell, u.cell, u.before))
+        return None
+    return await run_service(request, lambda s: s.fix_timecard_epf(body.sheet, body.cell))
 
 
 class NameList(BaseModel):

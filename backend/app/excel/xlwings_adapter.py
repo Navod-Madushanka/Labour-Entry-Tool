@@ -456,16 +456,22 @@ class XlwingsWorkbook:
     def all_sheet_names(self) -> list[str]:
         return self._com(lambda: [s.name for s in self.book.sheets])
 
-    def calling_name_cell(self, sheet: str) -> tuple[str | None, CellValue]:
-        """Where the time card's calling name is typed, and what it holds now."""
-        from app.timecards import find_input_cell
-
+    def card_block(self, sheet: str) -> tuple[list, Sequence]:
+        """A time card's top block (A1:L60): values, and formulas (empty when hidden)."""
         sht = self._sheet(sheet)
         values = self._com(lambda: sht.range("A1:L60").options(ndim=2).value)
         try:
             formulas = self._com(lambda: sht.range("A1:L60").formula)
         except WorkbookError:  # a protected sheet with hidden formulas: find it by labels only
             formulas = ()
+        return values, formulas
+
+    def calling_name_cell(self, sheet: str) -> tuple[str | None, CellValue]:
+        """Where the time card's calling name is typed, and what it holds now."""
+        from app.timecards import find_input_cell
+
+        sht = self._sheet(sheet)
+        values, formulas = self.card_block(sheet)
         cell = find_input_cell(values, formulas)
         current = clean_value(self._com(lambda: sht.range(cell).value)) if cell else None
         return cell, current
@@ -473,6 +479,13 @@ class XlwingsWorkbook:
     def set_cell(self, sheet: str, cell: str, value: CellValue) -> None:
         sht = self._sheet(sheet)
         self._com(lambda: setattr(sht.range(cell), "value", value))
+
+    def set_formula(self, sheet: str, cell: str, formula: str | None) -> str | None:
+        """One cell's formula (None: cleared); returns the formula Excel holds afterwards."""
+        sht = self._sheet(sheet)
+        self._com(lambda: setattr(sht.range(cell), "formula", formula or ""))
+        now = self._com(lambda: sht.range(cell).formula)
+        return now or None
 
     def print_card(self, sheet: str, cell: str, calling_name: str, copies: int = 1) -> None:
         """Calling name in, Excel recalculates the card, the sheet prints with its own page setup
