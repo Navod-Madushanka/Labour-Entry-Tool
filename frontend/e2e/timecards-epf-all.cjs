@@ -22,6 +22,7 @@ const LOOKUP = (c) => "=IFERROR(VLOOKUP($" + c[0] + "$" + c.slice(1) + ",'Labour
     },
   };
   const calls = [];
+  let fail = false; // Excel does not keep the formula (the server says so)
   const card = (sheet, c) => {
     const ok = c.now === LOOKUP(c.cell);
     return { sheet, cell: c.cell, current: null, practice: false, note: null, epf: { cell: c.epf, now: c.now, ok, fix: ok ? null : LOOKUP(c.cell) } };
@@ -32,6 +33,7 @@ const LOOKUP = (c) => "=IFERROR(VLOOKUP($" + c[0] + "$" + c.slice(1) + ",'Labour
       return r.fulfill({ contentType: "application/json", body: JSON.stringify(out) });
     }
     const { items } = JSON.parse(r.request().postData());
+    if (fail) return r.fulfill({ contentType: "application/json", body: JSON.stringify(items.map((it) => ({ workbook: it.workbook, sheet: it.sheet, fixed: null, error: "Excel did not keep the lookup in G1: it now holds =E8." }))) });
     const res = items.map((it) => {
       calls.push((it.undo ? "undo " : "fix ") + it.workbook.split(" - ")[1] + " " + it.sheet);
       const c = books[it.workbook][it.sheet];
@@ -65,6 +67,15 @@ const LOOKUP = (c) => "=IFERROR(VLOOKUP($" + c[0] + "$" + c.slice(1) + ",'Labour
   await p.waitForTimeout(1500);
   console.log("all right: banner shown:", await banner.count());
   if (await banner.count()) throw new Error("no banner when all are right");
+  // a fix that does not take: never silent
+  books["Labour Entry Sheet November 2026 - Company.xlsb"]["Time Card (Internal)"].now = "=E8";
+  fail = true;
+  await p.reload(); await p.waitForSelector(".timecards");
+  await banner.getByRole("button", { name: "Fix it" }).click();
+  const why = banner.locator('[role="alert"].error-text');
+  await why.waitFor();
+  console.log("not taken:", (await why.innerText()).replace(/\s+/g, " "));
+  if (!/Not fixed: .*did not keep the lookup in G1/.test(await why.innerText())) throw new Error("says why");
   if (errs.length) throw new Error(errs.join("\n"));
   await b.close();
   console.log("timecards-epf-all e2e: ok");

@@ -378,3 +378,31 @@ def test_print_all_stops_and_continues_across_workbooks(small_snapshot, tmp_path
         assert job["done"] == job["total"] == 10 and job["left"] == [] and job["error"] is None
         assert [n for _, n, _ in books[a].service.workbook.printed] == first  # each card once
         assert [n for _, n, _ in books[b].service.workbook.printed] == ["INB-01", "INC-02"]
+
+
+def test_epf_fix_is_never_silent(small_snapshot, tmp_path):
+    """Pressed and nothing happened (seen on an office PC): a fix Excel does not keep, or a card
+    whose formulas are hidden, is said plainly instead."""
+    from app.api.setup import Book
+    from app.audit.backups import BackupManager
+    from app.audit.store import AuditStore
+    from app.service import EntryService
+
+    writes = []
+    cards = {"Time Card (Internal)": {"B1": "EPF No.", "G1": "=E8", "B2": "NIC No.", "D2": "=x",
+                                      "B8": "Calling Name", "E8": "AAA-01"}}  # fmt: skip
+    fake = _card_book(small_snapshot, cards, writes)
+    fake.set_formula = lambda s, cell, f: writes.append((s, cell, f)) or "=E8"  # Excel keeps =E8
+    cfg = Config(month="2026-10")
+    app = create_app(cfg)
+    item = {"workbook": "Company.xlsb", "sheet": "Time Card (Internal)", "cell": "E8"}
+    with TestClient(app) as c:
+        app.state.session.books["Company.xlsb"] = Book("Company.xlsb", None, "live",
+            EntryService(lambda: fake, cfg, AuditStore(), BackupManager(tmp_path / "b")))  # fmt: skip
+        [r] = c.post("/api/timecards/epf/all", json={"items": [item]}).json()
+        assert r["fixed"] is None and "did not keep the lookup in G1: it now holds =E8" in r["error"]
+        # formulas hidden (protected sheet): said, and nothing written
+        writes.clear()
+        fake.card_block = lambda s: (grid(10, 10, cards[s]), ())
+        [r] = c.post("/api/timecards/epf/all", json={"items": [item]}).json()
+        assert "hidden" in r["error"] and "Unprotect Sheet" in r["error"] and writes == []

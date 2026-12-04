@@ -10,6 +10,7 @@ names not printed yet, and "continue" prints those, not the whole list again. No
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import time
 
@@ -22,6 +23,7 @@ from app.service import EntryService, EpfFixed, TimeCardSheet
 from app.timecards import MAX_LIST_BYTES, names_from_file
 
 router = APIRouter(prefix="/api/timecards")
+log = logging.getLogger("labour.timecards")
 
 PAUSE = 1.0  # seconds between cards: lets the print queue take each job in turn
 
@@ -375,5 +377,11 @@ async def epf_fix_all(body: EpfAllRequest, request: Request) -> list[EpfAllResul
                 fixed = await _on_book(request, book, lambda s: s.fix_timecard_epf(it.sheet, it.cell))
                 out.append(EpfAllResult(workbook=it.workbook, sheet=it.sheet, fixed=fixed))
         except (WorkbookError, KeyError, ValueError) as exc:
+            log.warning("EPF fix %s · %s: %s", it.workbook, it.sheet, exc)
             out.append(EpfAllResult(workbook=it.workbook, sheet=it.sheet, error=str(exc)))
+        except HTTPException:
+            raise
+        except Exception as exc:  # never a silent failure: said on the page and in the log
+            log.exception("EPF fix %s · %s", it.workbook, it.sheet)
+            out.append(EpfAllResult(workbook=it.workbook, sheet=it.sheet, error=f"Excel error: {exc}"))
     return out

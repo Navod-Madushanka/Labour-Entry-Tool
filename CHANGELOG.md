@@ -1,5 +1,21 @@
 # Changelog
 
+## Time cards: "Fix all" never silent (4 Dec 2026)
+
+Seen on an office PC: pressing **Fix all 2** left the banner as it was, with no message.
+
+- After writing, the tool reads the card again. If the EPF No. cell still does not look the number
+  up, it says so on that card: "Excel did not keep the lookup in G1: it now holds … Type it in
+  Excel: =IFERROR(VLOOKUP(…))", and it is never counted as fixed.
+- A card whose formulas Excel will not show (hidden on a protected sheet): "The formulas on … are
+  hidden (the sheet is protected) … Review > Unprotect Sheet, then press Fix again"; nothing is
+  written.
+- Any other failure is said under the banner ("Not fixed: …"), and every fix and failure goes to
+  the log (labour-tool.log), so it can be looked at.
+- The button shows a spinner while it works.
+- Tests: `test_timecards.py` (a fix Excel does not keep, hidden formulas),
+  `e2e/timecards-epf-all.cjs` (the reason shown).
+
 ## Time cards: the EPF fix in one step (4 Dec 2026)
 
 Simpler, as asked ("can't we just fix the Excel sheet formula in one go?"):

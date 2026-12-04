@@ -34,6 +34,7 @@ export function EpfAllBooks({ running, onChanged }: { running: boolean; onChange
       const res = await api.epfFixAll(items);
       const failed = res.filter((r) => r.error);
       if (failed.length) setError(failed.map((r) => `${bookLabel(r.workbook)} · ${r.sheet}: ${r.error}`).join(" "));
+      else if (!res.some((r) => r.fixed) && !items.some((i) => i.undo)) setError("Excel did not change any card. Check Excel for an open message, then press Fix again.");
       after(res);
       await check();
       onChanged();
@@ -68,10 +69,20 @@ export function EpfAllBooks({ running, onChanged }: { running: boolean; onChange
         ({todo.map((t) => `${bookLabel(t.workbook)} · ${t.sheet}`).join(", ")}): {todo.length === 1 ? "it does" : "they do"} not look it up
         in Labour Detail.
       </p>
-      {error && <p className="error-text small">{error}</p>}
+      {error && (
+        <p className="error-text small" role="alert">
+          <b>Not fixed:</b> {error}
+        </p>
+      )}
       <div className="actions">
         <button className="primary" disabled={busy || running} onClick={fixAll}>
-          {busy ? "Fixing…" : `Fix ${todo.length === 1 ? "it" : `all ${todo.length}`}`}
+          {busy ? (
+            <>
+              <span className="spinner" aria-hidden /> Fixing…
+            </>
+          ) : (
+            `Fix ${todo.length === 1 ? "it" : `all ${todo.length}`}`
+          )}
         </button>
         <span className="muted small">
           Puts the Labour Detail lookup in the EPF No. cell of {todo.length === 1 ? "that card" : "those cards"} in{" "}

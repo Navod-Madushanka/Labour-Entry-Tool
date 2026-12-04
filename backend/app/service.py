@@ -1293,8 +1293,22 @@ class EntryService:
             raise ValueError(f'No "EPF No." cell found on {sheet}: put the formula in by hand.')
         if check.ok or not check.fix:
             return EpfFixed(sheet=sheet, cell=check.cell, before=check.now, now=check.now)
+        _, formulas = self.workbook.card_block(sheet)
+        if not formulas:  # Excel would not show the card's formulas: hidden on a protected sheet
+            raise WorkbookError(
+                f"The formulas on {sheet} are hidden (the sheet is protected), so the tool cannot "
+                "see or fix the EPF No. In Excel: Review > Unprotect Sheet, then press Fix again."
+            )
         now = self.workbook.set_formula(sheet, check.cell, check.fix)
-        log.info("time card %s: EPF No. %s %s -> %s", sheet, check.cell, check.now, now)
+        after = self._epf_check(sheet, input_cell)
+        log.info("time card %s: EPF No. %s %r -> %r (checked again: %s)", sheet, check.cell,
+                 check.now, now, "ok" if after and after.ok else after)  # fmt: skip
+        if after is None or not after.ok:  # never "fixed" when the card does not show it
+            held = after.now if after else None
+            raise WorkbookError(
+                f"Excel did not keep the lookup in {check.cell}: it now holds "
+                f"{held if held else 'nothing'}. Type it in Excel: {check.fix}"
+            )
         return EpfFixed(sheet=sheet, cell=check.cell, before=check.now, now=now)
 
     def undo_timecard_epf(self, sheet: str, input_cell: str, cell: str, before: str | None) -> None:
