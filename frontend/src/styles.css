@@ -1689,3 +1689,9 @@ button.sup-cal-cell { cursor: pointer; } button.sup-cal-cell:hover { outline: 2p
 .tc-epf-all h3 { margin: 0; }
 .tc-epf-all .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
 .tc-epf-table code { font-size: 12px; }
+
+/* Time cards: one run over every open workbook */
+.tc-all { margin: 12px 0; padding: 12px 14px; }
+.tc-all .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.tc-all h3 { margin: 0; }
+.tc-all .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; }

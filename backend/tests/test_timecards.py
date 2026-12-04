@@ -323,3 +323,58 @@ def test_epf_checked_and_fixed_in_every_open_workbook(small_snapshot, tmp_path):
         undo = [{**i, "undo": r["fixed"]} for i, r in zip(items[:2], res[:2], strict=True)]
         assert all(r["error"] is None for r in c.post("/api/timecards/epf/all", json={"items": undo}).json())
         assert company["Time Card (Internal)"]["G1"] == "=E8" and "D1" not in company["Time Card (External)"]
+
+
+# --- one run over every open workbook ---------------------------------------------------------
+
+
+def two_books_app(small_snapshot, tmp_path):
+    app = create_app(Config(month="2026-10", backups={"dir": tmp_path / "b"}))
+    for name in ("Labour Entry Sheet October 2026 - A.json", "Labour Entry Sheet October 2026 - B.json"):
+        path = save_snapshot(small_snapshot, tmp_path / name)
+        setup_api.choose(app, path, path.name, practice=True, real_file=False)
+    return app
+
+
+def test_print_all_workbooks_each_from_its_own_card(small_snapshot, tmp_path):
+    app = two_books_app(small_snapshot, tmp_path)
+    a, b = "Labour Entry Sheet October 2026 - A.json", "Labour Entry Sheet October 2026 - B.json"
+    with TestClient(app) as c:
+        books = app.state.session.books
+        parts = [{"workbook": a, "sheet": "Time Card (Internal)", "cell": "E8", "names": ["INB-01", "INC-02"]},
+                 {"workbook": b, "sheet": "Time Card (External)", "cell": "D8", "names": ["INH-03"]}]  # fmt: skip
+        job = c.post("/api/timecards/print-all", json={"parts": parts, "user": "Clerk", "copies": 2}).json()
+        assert job["running"] and job["total"] == 3 and job["workbooks"] == 2 and job["practice"]
+        job = wait_done(c)
+        assert job["printed"] == ["INB-01", "INC-02", "INH-03"] and job["error"] is None
+        assert books[a].service.workbook.printed == [("Time Card (Internal)", "INB-01", 2), ("Time Card (Internal)", "INC-02", 2)]
+        assert books[b].service.workbook.printed == [("Time Card (External)", "INH-03", 2)]
+        # refused before anything prints: a name not in that workbook, a day sheet, a closed workbook
+        bad = [{**parts[0], "names": ["XYZ-99"]}]
+        r = c.post("/api/timecards/print-all", json={"parts": bad, "user": "Clerk"})
+        assert r.status_code == 422 and "XYZ-99" in r.json()["detail"]
+        r = c.post("/api/timecards/print-all", json={"parts": [{**parts[0], "sheet": "1"}], "user": "Clerk"})
+        assert r.status_code == 422 and "not a time card sheet" in r.json()["detail"]
+        r = c.post("/api/timecards/print-all", json={"parts": [{**parts[0], "workbook": "Gone.xlsb"}], "user": "Clerk"})
+        assert r.status_code == 409
+
+
+def test_print_all_stops_and_continues_across_workbooks(small_snapshot, tmp_path):
+    app = two_books_app(small_snapshot, tmp_path)
+    a, b = "Labour Entry Sheet October 2026 - A.json", "Labour Entry Sheet October 2026 - B.json"
+    with TestClient(app) as c:
+        books = app.state.session.books
+        first = ["INB-01", "INC-02", "INH-03", "INB-01 CH"] * 2
+        parts = [{"workbook": a, "sheet": "Time Card (Internal)", "cell": "E8", "names": first},
+                 {"workbook": b, "sheet": "Time Card (Internal)", "cell": "E8", "names": ["INB-01", "INC-02"]}]  # fmt: skip
+        c.post("/api/timecards/print-all", json={"parts": parts, "user": "Clerk"})
+        time.sleep(0.2)
+        c.post("/api/timecards/stop")
+        job = wait_done(c)
+        assert job["stopped"] and 0 < job["done"] < len(first)
+        assert job["left"] == first[job["done"]:] + ["INB-01", "INC-02"]  # the rest of A, then B
+        c.post("/api/timecards/resume")
+        job = wait_done(c)
+        assert job["done"] == job["total"] == 10 and job["left"] == [] and job["error"] is None
+        assert [n for _, n, _ in books[a].service.workbook.printed] == first  # each card once
+        assert [n for _, n, _ in books[b].service.workbook.printed] == ["INB-01", "INC-02"]

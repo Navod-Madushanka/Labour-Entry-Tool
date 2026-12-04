@@ -1,5 +1,24 @@
 # Changelog
 
+## Time cards: print for every open workbook (4 Dec 2026)
+
+- New section on Time cards, **Print for every open workbook**: **Set up a run for every
+  workbook** lists each workbook open in the tool with everyone who worked this month in it and
+  a choice of its time card sheet (Internal / External). Untick a workbook to leave it out.
+- **Print N time cards from K workbooks** (asks first, listing each workbook, its card and count):
+  one run, one workbook after the other, each card from its own workbook's sheet and calling name
+  cell; each workbook's cell gets its value back when its cards are done. The progress line names
+  the workbook and card being printed.
+- Pause, Stop and Continue work across workbooks: after a stop, Continue prints the rest of that
+  workbook, then the ones after it; no card twice.
+- A card whose EPF No. is not looked up from Labour Detail is marked, and named in the question
+  before printing.
+- Checked before anything prints: every name in its workbook's Labour Detail, a time card sheet
+  and a single cell, the workbook open in the tool.
+- Practice copies take part as practice (nothing prints).
+- Tests: `test_timecards.py` (two workbooks, each from its own card; refusals; stop and continue
+  across workbooks), `e2e/timecards-print-all.cjs`.
+
 ## Time cards: the EPF fix for every open workbook (4 Dec 2026)
 
 - New section on Time cards, **EPF No. on the time cards of every open workbook**: **Check every

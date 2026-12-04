@@ -9,6 +9,7 @@ import {
 } from "../api";
 import type { Month } from "../history";
 import { EpfAllBooks } from "./EpfAllBooks";
+import { PrintAllBooks } from "./PrintAllBooks";
 
 const norm = (v: unknown) =>
   String(v ?? "")
@@ -308,6 +309,7 @@ export function TimeCards({ master, month, user }: Props) {
         </fieldset>
       )}
       {sheets && <EpfAllBooks running={running} onChanged={() => void reloadSheets()} />}
+      {sheets && <PrintAllBooks master={master} month={month} copies={copies} user={user} running={running} onStarted={setJob} />}
 
       <div className="field">
         <label htmlFor="tc-names">Workers to print</label>
@@ -428,15 +430,18 @@ export function TimeCards({ master, month, user }: Props) {
                 </>
               ) : (
                 <>
-                  ⏸ Paused after {job.done} of {job.total}. Next:{" "}
-                  <b>{nextName(job, names)}</b>. Excel is free to use; press
+                  ⏸ Paused after {job.done} of {job.total}.{(job.workbooks ?? 1) > 1 ? "" : <> Next:{" "}
+                  <b>{nextName(job, names)}</b>.</>} Excel is free to use; press
                   Resume to go on.
                 </>
               )
             ) : job.running ? (
               <>
                 {job.practice ? "Going through" : "Printing"} {job.done + 1} of{" "}
-                {job.total}: <b>{job.current}</b>
+                {job.total}{job.current ? <>: <b>{job.current}</b></> : "…"}
+                {(job.workbooks ?? 1) > 1 && job.workbook && (
+                  <span className="muted"> · {job.workbook.replace(/^Labour Entry Sheet\s+\S+\s+\d{4}\s*-\s*/i, "").replace(/\.(xlsb|xlsx|json)$/i, "")}, {job.sheet}</span>
+                )}
               </>
             ) : job.error ? (
               <>

@@ -418,6 +418,8 @@ export interface PrintJob {
   running: boolean;
   practice: boolean;
   sheet: string | null;
+  workbook?: string | null; // the workbook being printed from (a run over several)
+  workbooks?: number;
   total: number;
   done: number;
   current: string | null;
@@ -696,6 +698,8 @@ export const api = {
   timecardList: (file: File) => send<{ names: string[]; source: string }>("/api/timecards/list", file),
   printCards: (sheet: string, cell: string, names: string[], copies: number, user: string) =>
     call<PrintJob>("POST", "/api/timecards/print", { sheet, cell, names, copies, user }),
+  printAllCards: (parts: { workbook: string; sheet: string; cell: string; names: string[] }[], copies: number, user: string) =>
+    call<PrintJob>("POST", "/api/timecards/print-all", { parts, copies, user }),
   printJob: () => call<PrintJob>("GET", "/api/timecards/job"),
   stopPrinting: () => call<PrintJob>("POST", "/api/timecards/stop"),
   pausePrinting: () => call<PrintJob>("POST", "/api/timecards/pause"),

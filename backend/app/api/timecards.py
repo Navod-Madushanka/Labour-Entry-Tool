@@ -34,10 +34,27 @@ class PrintRequest(BaseModel):
     user: str = Field(min_length=1)
 
 
+class PrintPart(BaseModel):
+    """One workbook's share of a run over every open workbook."""
+
+    workbook: str
+    sheet: str
+    cell: str
+    names: list[str] = Field(min_length=1, max_length=2000)
+
+
+class PrintAllRequest(BaseModel):
+    parts: list[PrintPart] = Field(min_length=1, max_length=20)
+    copies: int = Field(1, ge=1, le=5)
+    user: str = Field(min_length=1)
+
+
 class Job(BaseModel):
     running: bool = False
     practice: bool = False
     sheet: str | None = None
+    workbook: str | None = None  # the workbook being printed from (a run over several)
+    workbooks: int = 1  # how many workbooks the run covers
     total: int = 0
     done: int = 0
     current: str | None = None
@@ -55,7 +72,16 @@ class _State:
         self.stop = threading.Event()
         self.pause = threading.Event()
         self.lock = threading.Lock()
-        self.body: PrintRequest | None = None  # the last job's request (for continue)
+        self.left: list[_Part] = []  # what a stopped run has not printed yet (for continue)
+
+
+class _Part:
+    """Cards to print from one workbook: its service, card sheet, calling name cell and names."""
+
+    def __init__(self, workbook: str | None, service: EntryService, sheet: str, cell: str,
+                 names: list[str], copies: int) -> None:  # fmt: skip
+        self.workbook, self.service, self.sheet, self.cell = workbook, service, sheet, cell
+        self.names, self.copies = list(names), copies
 
 
 def _state(request: Request) -> _State:
@@ -142,20 +168,22 @@ async def resume(request: Request) -> Job:
             st.pause.clear()
             st.job.paused = False
             return st.job
-        if not st.job.left or st.body is None:
+        if not st.job.left or not st.left:
             raise HTTPException(409, "Nothing left to print.")
-        body = st.body.model_copy(update={"names": st.job.left})
-        service: EntryService = request.app.state.get_service()
-        original = await run_service(request, lambda s: s.timecard_cell(body.sheet, body.cell))
+        parts = st.left
         st.stop.clear()
         st.pause.clear()
         prev = st.job
         st.job = prev.model_copy(update={"running": True, "stopped": False, "paused": False,
                                          "error": None, "left": [], "current": None,
                                          "printed": list(prev.printed)})  # fmt: skip
-    worker = request.app.state.worker
-    threading.Thread(target=_run, args=(st, worker, service, body, original), daemon=True).start()
+    _launch(request, st, parts)
     return st.job
+
+
+def _launch(request: Request, st: _State, parts: list[_Part]) -> None:
+    worker = request.app.state.worker
+    threading.Thread(target=_run, args=(st, worker, parts), daemon=True).start()
 
 
 @router.post("/print", response_model=Job)
@@ -169,50 +197,99 @@ async def start(body: PrintRequest, request: Request) -> Job:
         missing = [n for n in body.names if n not in known]
         if missing:
             raise HTTPException(422, f"Not in Labour Detail: {', '.join(missing[:10])}")
-        original = await run_service(request, lambda s: s.timecard_cell(body.sheet, body.cell))
+        # a time card sheet and a single cell, never a day sheet (422 otherwise), before anything
+        await run_service(request, lambda s: s._check_card_target(body.sheet, body.cell))
         st.stop.clear()
         st.pause.clear()
-        st.body = body
+        parts = [_Part(None, service, body.sheet, body.cell, body.names, body.copies)]
         st.job = Job(running=True, practice=service.mode == "demo", sheet=body.sheet,
                      total=len(body.names), user=body.user)  # fmt: skip
-    worker = request.app.state.worker
-    threading.Thread(target=_run, args=(st, worker, service, body, original), daemon=True).start()
+    _launch(request, st, parts)
     return st.job
 
 
-def _run(st: _State, worker, service: EntryService, body: PrintRequest, original) -> None:
-    job = st.job
-    i = 0
-    try:
-        for i, name in enumerate(body.names):
-            job.current = None
-            while st.pause.is_set() and not st.stop.is_set():  # paused between cards
-                time.sleep(0.1)
-            if st.stop.is_set():
-                job.stopped = True
-                break
-            job.current = name
-            worker.call(service.print_timecard, body.sheet, body.cell, name, body.copies)
-            job.printed.append(name)
-            job.done += 1
-            i += 1
-            time.sleep(0.15 if job.practice else PAUSE)
-    except (WorkbookError, KeyError, ValueError) as exc:
-        job.error = str(exc)
-    except Exception as exc:  # keep the job state truthful whatever happens
-        job.error = f"Printing stopped: {exc}"
-    finally:
-        job.left = list(body.names[i:]) if (job.stopped or job.error) else []
-        job.paused = False
+@router.post("/print-all", response_model=Job)
+async def start_all(body: PrintAllRequest, request: Request) -> Job:
+    """One run over several open workbooks: each part's cards from its own workbook's card sheet,
+    one workbook after the other; pause, stop and continue work across them."""
+    st = _state(request)
+    books = request.app.state.session.books
+    with st.lock:
+        if st.job.running:
+            raise HTTPException(409, "Time cards are already printing. Wait, or press Stop.")
+        parts = []
+        for part in body.parts:
+            book = books.get(part.workbook)
+            if book is None or book.service is None:
+                raise HTTPException(409, f"{part.workbook} is not open in the tool.")
+            service = book.service
+            try:
+                service._check_card_target(part.sheet, part.cell)
+            except ValueError as exc:
+                raise HTTPException(422, f"{part.workbook}: {exc}") from exc
+            known = await asyncio.wait_for(
+                request.app.state.get_worker().run(lambda s: {w.calling_name for w in s.master().workers}, service),
+                EXCEL_WAIT,
+            )
+            missing = [n for n in part.names if n not in known]
+            if missing:
+                raise HTTPException(422, f"Not in Labour Detail of {part.workbook}: {', '.join(missing[:10])}")
+            parts.append(_Part(part.workbook, service, part.sheet, part.cell, part.names, body.copies))
+        st.stop.clear()
         st.pause.clear()
+        st.job = Job(running=True, practice=all(p.service.mode == "demo" for p in parts),
+                     sheet=parts[0].sheet, workbook=parts[0].workbook, workbooks=len(parts),
+                     total=sum(len(p.names) for p in parts), user=body.user)  # fmt: skip
+    _launch(request, st, parts)
+    return st.job
+
+
+def _run(st: _State, worker, parts: list[_Part]) -> None:
+    """Card after card, part after part; each part's calling name cell gets its value back once its
+    cards are done (or the run stops). What is not printed is kept for "continue"."""
+    job = st.job
+    st.left = []
+    for n, part in enumerate(parts):
+        job.workbook, job.sheet = part.workbook, part.sheet
         try:
-            worker.call(service.restore_timecard_cell, body.sheet, body.cell, original)
+            original = worker.call(part.service.timecard_cell, part.sheet, part.cell)
         except Exception as exc:
-            job.error = (
-                job.error + " " if job.error else ""
-            ) + f"Could not put back {body.cell}: {exc}"
-        job.current = None
-        job.running = False
+            job.error = f"{part.workbook or part.sheet}: {exc}"
+            st.left = parts[n:]
+            break
+        i = 0
+        try:
+            for i, name in enumerate(part.names):
+                job.current = None
+                while st.pause.is_set() and not st.stop.is_set():  # paused between cards
+                    time.sleep(0.1)
+                if st.stop.is_set():
+                    job.stopped = True
+                    break
+                job.current = name
+                worker.call(part.service.print_timecard, part.sheet, part.cell, name, part.copies)
+                job.printed.append(name)
+                job.done += 1
+                i += 1
+                time.sleep(0.15 if job.practice else PAUSE)
+        except (WorkbookError, KeyError, ValueError) as exc:
+            job.error = str(exc)
+        except Exception as exc:  # keep the job state truthful whatever happens
+            job.error = f"Printing stopped: {exc}"
+        finally:
+            try:
+                worker.call(part.service.restore_timecard_cell, part.sheet, part.cell, original)
+            except Exception as exc:
+                job.error = (job.error + " " if job.error else "") + f"Could not put back {part.cell}: {exc}"
+        if job.stopped or job.error:
+            rest = _Part(part.workbook, part.service, part.sheet, part.cell, part.names[i:], part.copies)
+            st.left = ([rest] if rest.names else []) + parts[n + 1:]
+            break
+    job.left = [name for p in st.left for name in p.names]
+    job.paused = False
+    st.pause.clear()
+    job.current = None
+    job.running = False
 
 
 
@@ -263,8 +340,9 @@ async def epf_all(request: Request) -> list[BookCards]:
         if book.service is None:
             out.append(BookCards(workbook=name, note="Not connected yet: open it in the tool first."))
             continue
-        if book.service.mode == "demo":
-            out.append(BookCards(workbook=name, practice=True, note="Practice copy: not checked."))
+        if book.service.mode == "demo":  # its cards listed (to print in practice), not checked
+            cards = await _on_book(request, book, lambda s: s.timecard_sheets())
+            out.append(BookCards(workbook=name, practice=True, sheets=cards, note="Practice copy: not checked."))
             continue
         try:
             cards = await _on_book(request, book, lambda s: s.timecard_sheets())
