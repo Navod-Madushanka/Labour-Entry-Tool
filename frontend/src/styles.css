@@ -1705,3 +1705,4 @@ button.sup-cal-cell { cursor: pointer; } button.sup-cal-cell:hover { outline: 2p
    now) are below the comparison and were cut off on a laptop screen */
 .modal.recovery-dialog { overflow-y: auto; }
 .recovery-dialog .storage { margin: 12px 0; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--row); }
+.modal.recovery-dialog > * { flex-shrink: 0; } /* scrolling: its parts keep their height, not squeezed */

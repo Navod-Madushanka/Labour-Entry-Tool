@@ -7,7 +7,9 @@
   **Clean up now**) were cut off. It scrolls now.
 - Whole copies and "Space used by the tool" show at once, without waiting for the comparison
   (slow on big workbooks, and failing while Excel is busy); "Space used" is open by default.
-- Test: `e2e/storage.cjs` on a 1366×640 screen (the button reachable).
+- Its parts keep their height while it scrolls (the lost-entries list was squeezed, its tick boxes
+  out of reach: fixed in a follow-up the same day).
+- Test: `e2e/storage.cjs` on a 1366×640 screen (the button reachable); `e2e/recovery.cjs`.
 
 ## Less space, and old files cleaned up by themselves (9 Dec 2026)
 
