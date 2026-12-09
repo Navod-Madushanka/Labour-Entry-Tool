@@ -1701,3 +1701,7 @@ button.sup-cal-cell { cursor: pointer; } button.sup-cal-cell:hover { outline: 2p
 .recovery-dialog .storage summary { cursor: pointer; font-weight: 600; }
 .storage-table { margin: 6px 0; width: auto; min-width: 60%; }
 .storage-rules { margin: 4px 0 8px; padding-left: 18px; }
+/* Recover… scrolls inside its window: the whole copies and "Space used" sections (with Clean up
+   now) are below the comparison and were cut off on a laptop screen */
+.modal.recovery-dialog { overflow-y: auto; }
+.recovery-dialog .storage { margin: 12px 0; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--row); }

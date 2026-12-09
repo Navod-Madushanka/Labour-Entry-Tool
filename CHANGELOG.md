@@ -1,5 +1,14 @@
 # Changelog
 
+## Recover…: "Clean up now" reachable (9 Dec 2026)
+
+- The Recover… window was limited to the screen's height but did not scroll, so on a laptop
+  screen the sections below the comparison (whole copies, and "Space used by the tool" with
+  **Clean up now**) were cut off. It scrolls now.
+- Whole copies and "Space used by the tool" show at once, without waiting for the comparison
+  (slow on big workbooks, and failing while Excel is busy); "Space used" is open by default.
+- Test: `e2e/storage.cjs` on a 1366×640 screen (the button reachable).
+
 ## Less space, and old files cleaned up by themselves (9 Dec 2026)
 
 The workbook's name changes every month ("… November 2026 …", "… December 2026 …", an

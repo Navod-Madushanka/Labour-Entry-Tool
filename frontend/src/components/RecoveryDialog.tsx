@@ -139,8 +139,6 @@ export function RecoveryDialog({ waiting, onRestore, onClose }: {
                 </ul>
               </details>
             )}
-            <Snapshots />
-            <Storage />
             <div className="actions">
               <button
                 className="primary"
@@ -155,6 +153,9 @@ export function RecoveryDialog({ waiting, onRestore, onClose }: {
             </div>
           </>
         )}
+        {/* not waiting for the comparison above (slow, or failing when Excel is busy) */}
+        <Snapshots />
+        <Storage />
       </div>
     </div>
   );
@@ -267,7 +268,7 @@ function Storage() {
   if (!u) return msg ? <p className="error-text small">{msg}</p> : null;
   const size = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
   return (
-    <details className="storage">
+    <details className="storage" open>
       <summary>
         Space used by the tool <span className="muted small">({size(u.total_mb)}{u.free_gb !== null ? ` · ${u.free_gb} GB free on the disk` : ""})</span>
       </summary>
