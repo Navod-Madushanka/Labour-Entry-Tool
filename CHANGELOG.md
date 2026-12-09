@@ -1,5 +1,33 @@
 # Changelog
 
+## Less space, and old files cleaned up by themselves (9 Dec 2026)
+
+The workbook's name changes every month ("… November 2026 …", "… December 2026 …", an
+"(AutoRecovered)" copy), so the limits "per workbook" never reached last month's backups and
+copies: they stayed for ever (a 13 MB workbook: about 130 MB of backups and 150 MB of copies per
+workbook per month). The change log also only grew.
+
+- **New: housekeeping** (`app/housekeeping.py`), when the tool starts (two minutes after, in the
+  background) and once a day, by age:
+  - backups: the newest 5 of each workbook; older than 60 days removed, but the newest of each
+    workbook kept 180 days;
+  - whole copies (snapshots): a workbook not changed for 7 days keeps only its newest copy; its
+    folder goes after 60 days;
+  - change log: the cell-by-cell part of pushes older than 180 days is removed, then the file is
+    compacted (at most monthly); the pushes, supervisors, checks and lost time are kept. Undoing
+    such an old push now says it is too old instead of doing nothing;
+  - suggestion logs older than 6 months; dated daily site reports older than 90 days (only the
+    tool's own "Labour report … YYYY-MM-DD.html" files in the report folder).
+  A file in use (open in Excel) is left for next time; one part failing never stops the others.
+- **Less space**: backups 5 per workbook (was 10); whole copies the newest 6 plus one a day for 7
+  days, at most 200 MB per workbook (was 12, 14 days, 400 MB).
+- **Recover… › Space used by the tool**: what the tool takes on this PC (backups, whole copies,
+  change log, logs), free disk space, the last clean-up and what it freed, the rules, and
+  **Clean up now**.
+- Tests: `test_housekeeping.py` (backups across months, quiet workbooks' copies, old change-log
+  lines with pushes and supervisors kept, logs and reports, the endpoints, undo of a cleaned
+  push), `e2e/storage.cjs`.
+
 ## Time cards: "Fix all" never silent (4 Dec 2026)
 
 Seen on an office PC: pressing **Fix all 2** left the banner as it was, with no message.

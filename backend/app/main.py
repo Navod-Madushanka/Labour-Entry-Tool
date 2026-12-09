@@ -20,6 +20,7 @@ from app.api import (
     combined,
     recovery,
     snapshots as snapshots_api,
+    storage,
     entries,
     health,
     registration,
@@ -98,9 +99,16 @@ def create_app(
         saver = asyncio.create_task(
             autosave.run(app) if "PYTEST_CURRENT_TEST" not in os.environ else asyncio.sleep(0)
         )
+        from app import housekeeping
+
+        # old backups, copies and change-log lines cleaned up (not under the test runner)
+        tidy = asyncio.create_task(
+            housekeeping.loop(app) if "PYTEST_CURRENT_TEST" not in os.environ else asyncio.sleep(0)
+        )
         yield
         evening.cancel()
         saver.cancel()
+        tidy.cancel()
         if app.state.worker is not None:
             app.state.worker.stop()
         app.state.session.cleanup()
@@ -203,6 +211,7 @@ def create_app(
     app.include_router(combined.router)
     app.include_router(recovery.router)
     app.include_router(snapshots_api.router)
+    app.include_router(storage.router)
 
     if (APP / "index.html").exists():  # the built entry UI (frontend/, `npm run build`)
         app.mount("/app", AppFiles(directory=APP, html=True), name="app")

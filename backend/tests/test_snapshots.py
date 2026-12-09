@@ -91,7 +91,8 @@ def test_prune_keeps_recent_and_one_per_day_within_size(tmp_path, monkeypatch):
         files.append(p)
     gone = snapshots.prune(d, now)
     left = sorted(p.name for p in d.iterdir())
-    assert len(left) == snapshots.KEEP_LAST + 4  # 12 newest (27th, two of the 26th) + newest of 25th-22nd
+    assert snapshots.KEEP_LAST == 6
+    assert len(left) == snapshots.KEEP_LAST + 5  # 6 newest (all the 27th) + the newest of 26th-22nd
     assert "book_000.xlsb" in left and len(gone) == 60 - len(left)
     monkeypatch.setattr(snapshots, "MAX_MB", 0.0025)  # room for about two
     snapshots.prune(d, now)

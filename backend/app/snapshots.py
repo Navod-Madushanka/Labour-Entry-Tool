@@ -28,9 +28,9 @@ from app.recovery import _MARKS
 
 KEY = "snapshots"  # in the settings file: {"on": bool}
 SNAP_EVERY = 10 * 60.0  # seconds
-KEEP_LAST = 12  # about two hours of working time
-KEEP_DAYS = 14
-MAX_MB = 400  # per workbook
+KEEP_LAST = 6  # about an hour of working time
+KEEP_DAYS = 7
+MAX_MB = 200  # per workbook
 # Free disk space (MB) below which no copy is taken: an office PC's disk filled up for 14 minutes
 # (every save failed meanwhile); the copies must never be what takes the last space.
 MIN_FREE_MB = 2048

@@ -41,7 +41,7 @@ class ServerConfig(BaseModel):
 
 class BackupConfig(BaseModel):
     dir: Path = Path("backups")
-    keep: int = 10
+    keep: int = 5  # per workbook (older months' are removed by age: app/housekeeping.py)
 
 
 class ExcelConfig(BaseModel):

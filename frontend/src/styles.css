@@ -1695,3 +1695,9 @@ button.sup-cal-cell { cursor: pointer; } button.sup-cal-cell:hover { outline: 2p
 .tc-all .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .tc-all h3 { margin: 0; }
 .tc-all .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+
+/* Recover…: the space the tool uses */
+.recovery-dialog .storage { margin-top: 10px; }
+.recovery-dialog .storage summary { cursor: pointer; font-weight: 600; }
+.storage-table { margin: 6px 0; width: auto; min-width: 60%; }
+.storage-rules { margin: 4px 0 8px; padding-left: 18px; }

@@ -31,6 +31,23 @@ export interface Status {
 }
 
 /** Rolling snapshots: whole copies of the workbook (backend/app/snapshots.py). */
+export interface StorageUsage {
+  folder: string;
+  parts: { key: string; label: string; mb: number; files: number }[];
+  total_mb: number;
+  free_gb: number | null;
+  last: string | null; // last clean-up
+  last_freed_mb: number | null;
+  rules: string[];
+}
+
+export interface StorageCleaned {
+  removed: number;
+  freed_mb: number;
+  log_cells: number;
+  notes: string[];
+}
+
 export interface SnapshotsView {
   on: boolean;
   every_min: number;
@@ -689,6 +706,8 @@ export const api = {
   saveRates: (body: Omit<RatesView, "source" | "known" | "worker_rates" | "other_sources">) => call<RatesView>("POST", "/api/setup/rates", body),
   saveDescriptions: (descriptions: Record<string, string>) => call<SetupState>("POST", "/api/setup/descriptions", { descriptions }),
   setupOptions: (check_activities: boolean) => call<SetupState>("POST", "/api/setup/options", { check_activities }),
+  storage: () => call<StorageUsage>("GET", "/api/storage"),
+  storageClean: () => call<StorageCleaned>("POST", "/api/storage/clean"),
   timecards: () => call<TimeCardSheet[]>("GET", "/api/timecards"),
   epfAll: () => call<BookCards[]>("GET", "/api/timecards/epf/all"),
   epfFixAll: (items: { workbook: string; sheet: string; cell: string; undo?: EpfFixed }[]) =>

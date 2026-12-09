@@ -3,7 +3,7 @@
 // file) are listed and go back onto the manpower sheet, to check and push again. Entries changed
 // in Excel since are shown, never touched. Nothing is written here.
 import { useEffect, useState } from "react";
-import { api, type EntryInput, type RecoveryResult, type SnapshotsView } from "../api";
+import { api, type EntryInput, type RecoveryResult, type SnapshotsView, type StorageUsage } from "../api";
 
 const when = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -140,6 +140,7 @@ export function RecoveryDialog({ waiting, onRestore, onClose }: {
               </details>
             )}
             <Snapshots />
+            <Storage />
             <div className="actions">
               <button
                 className="primary"
@@ -189,7 +190,7 @@ function Snapshots() {
       </summary>
       <p className="muted small">
         Also for what the change log cannot know (typed straight into Excel): every {v.every_min} minutes, when the workbook changed, the
-        tool keeps a whole copy (the newest 12, plus one a day for two weeks). A copy opens as a separate workbook: copy what you need
+        tool keeps a whole copy (the newest 6, plus one a day for a week). A copy opens as a separate workbook: copy what you need
         from it; the workbook in use is not touched. Kept in <code>{v.folder}</code>.
       </p>
       <label className="check small">
@@ -232,6 +233,72 @@ function Snapshots() {
         </button>
       </div>
       {msg && <p className="small muted">{msg}</p>}
+    </details>
+  );
+}
+
+/** The space the tool takes on this PC (backups, whole copies, change log, logs) and its clean-up:
+ * old files go by themselves (at start and once a day, app/housekeeping.py); "Clean up now" too. */
+function Storage() {
+  const [u, setU] = useState<StorageUsage | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => api.storage().then(setU, (e) => setMsg(e instanceof Error ? e.message : String(e)));
+  useEffect(() => {
+    void load();
+  }, []);
+  const clean = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await api.storageClean();
+      setMsg(
+        r.removed || r.log_cells || r.freed_mb
+          ? `Cleaned up: ${r.removed} old file${r.removed === 1 ? "" : "s"}${r.log_cells ? `, ${r.log_cells} old change-log lines` : ""}; ${r.freed_mb} MB freed.${r.notes.length ? ` ${r.notes.join(" ")}` : ""}`
+          : `Nothing old to clean up.${r.notes.length ? ` ${r.notes.join(" ")}` : ""}`,
+      );
+      await load();
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!u) return msg ? <p className="error-text small">{msg}</p> : null;
+  const size = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
+  return (
+    <details className="storage">
+      <summary>
+        Space used by the tool <span className="muted small">({size(u.total_mb)}{u.free_gb !== null ? ` · ${u.free_gb} GB free on the disk` : ""})</span>
+      </summary>
+      <table className="data storage-table">
+        <tbody>
+          {u.parts.map((p) => (
+            <tr key={p.key}>
+              <td>{p.label}</td>
+              <td className="num">{size(p.mb)}</td>
+              <td className="num muted small">
+                {p.files} file{p.files === 1 ? "" : "s"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted small">
+        Old files are cleaned up by themselves when the tool starts and once a day
+        {u.last ? ` (last: ${when(u.last)}${u.last_freed_mb ? `, ${u.last_freed_mb} MB freed` : ""})` : ""}. Kept in <code>{u.folder}</code>.
+      </p>
+      <ul className="small muted storage-rules">
+        {u.rules.map((r) => (
+          <li key={r}>{r}</li>
+        ))}
+      </ul>
+      <div className="row">
+        <button className="small" disabled={busy} onClick={clean}>
+          {busy ? "Cleaning up…" : "Clean up now"}
+        </button>
+      </div>
+      {msg && <p className="small" role="status">{msg}</p>}
     </details>
   );
 }

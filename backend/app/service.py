@@ -672,6 +672,11 @@ class EntryService:
         if batch.workbook != wb.name:
             return reject(f"Batch was written to {batch.workbook}, not {wb.name}.")
 
+        if not self.audit.changes(batch_id):  # its cell-by-cell log cleaned up (app/housekeeping)
+            return reject(
+                f"Push #{batch_id} is too old to undo: the cell-by-cell record of pushes older than "
+                "six months is cleaned up. Change those entries on the sheet instead."
+            )
         t = self.template
         header_cells = set(header_fix_cells(t).values())
         by_block: dict[tuple[str, int], list[Change]] = {}
