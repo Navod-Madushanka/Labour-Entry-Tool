@@ -1,5 +1,12 @@
 # Changelog
 
+## Analysis: "← Back" off once back at the start (9 Dec 2026)
+
+- Going back with the browser's Back button to the view and filters Analysis opened with now
+  always turns "← Back" off. In a quick sequence a step could be recorded twice, leaving it on with
+  nothing left to undo (pressing it then left Analysis). Seen as an intermittent failure of
+  `e2e/analysis-back.cjs`, also before the small-screen change.
+
 ## Smaller screens (9 Dec 2026)
 
 - **The top bar** stays at the top only where it fits (1100 px wide and 700 px tall, or more).

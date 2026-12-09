@@ -225,6 +225,7 @@ export function Analysis({ master, month, loaded, total, onMasterChanged, user =
   // one at a time, without reloading the page. Back past the first step leaves Analysis as before.
   const restoring = useRef(false);
   const lastPushed = useRef<string | null>(null);
+  const firstKey = useRef<string | null>(null); // the view and filters Analysis opened with
   const [depth, setDepth] = useState(0); // steps that "← Back" can undo
   useEffect(() => {
     const key = JSON.stringify({ view, filter });
@@ -232,6 +233,7 @@ export function Analysis({ master, month, loaded, total, onMasterChanged, user =
     if (lastPushed.current === null) {
       // the first state on opening Analysis: kept in the current history entry
       window.history.replaceState({ ...(state ?? {}), analysis: { view, filter, depth: 0 } }, "", window.location.href);
+      firstKey.current = key;
     } else if (restoring.current) {
       restoring.current = false;
     } else if (key !== lastPushed.current) {
@@ -248,7 +250,10 @@ export function Analysis({ master, month, loaded, total, onMasterChanged, user =
       restoring.current = true;
       setView(a.view);
       setFilter(a.filter ?? {});
-      setDepth(a.depth ?? 0);
+      // back where Analysis started: nothing left to undo (a step recorded twice in a quick
+      // sequence must not leave "← Back" on, leading out of Analysis)
+      const atStart = JSON.stringify({ view: a.view, filter: a.filter ?? {} }) === firstKey.current;
+      setDepth(atStart ? 0 : a.depth ?? 0);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
