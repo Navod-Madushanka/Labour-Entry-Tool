@@ -226,6 +226,13 @@ def merge_settings(settings, other: dict, out: ImportResult) -> None:
             for k, v in value.items()
             if k not in mine and not (key in PC_ONLY and k in PC_ONLY[key])
         }
+        # one level deeper: a workbook's own entry this PC lacks (e.g. its standard rates under
+        # "rates" > "books"), while this PC's own entries stay as they are
+        for k, v in value.items():
+            if k in mine and isinstance(v, dict) and isinstance(mine[k], dict):
+                extra = {kk: vv for kk, vv in v.items() if kk not in mine[k]}
+                if extra:
+                    fill[k] = {**mine[k], **extra}
         if fill:
             settings.set_key(key, **fill)
             out.settings += len(fill)

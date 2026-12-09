@@ -103,3 +103,13 @@ def test_month_history_comes_along(pcs):
     [m] = site.app.state.get_history().months()
     assert (m.kind, m.month, m.entries) == ("Supply", "2026-09", 1)
     assert site.post("/api/profile/import", content=data).json()["months"] == 0  # already there
+
+
+def test_rates_of_a_workbook_this_pc_lacks_come_along(pcs):
+    office, site = pcs
+    office.app.state.session.settings.set_key("rates", books={"supply": {"trades": {"Helper": 2400}, "ot": 1.5}})
+    site.app.state.session.settings.set_key("rates", books={"indian": {"trades": {"Mason": 3000}, "ot": 1.25}})
+    data = office.post("/api/profile/export", json={}).content
+    site.post("/api/profile/import", content=data)
+    books = site.app.state.session.settings.get_key("rates")["books"]
+    assert books == {"indian": {"trades": {"Mason": 3000}, "ot": 1.25}, "supply": {"trades": {"Helper": 2400}, "ot": 1.5}}

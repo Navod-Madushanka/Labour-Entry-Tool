@@ -1,5 +1,23 @@
 # Changelog
 
+## Standard rates per workbook (10 Dec 2026)
+
+- **Everything in the standard rates is now for one workbook only**: the daily rate per trade (as
+  before), and now also the multipliers (overtime, Sunday, public holiday, hours in a day) and the
+  "use Labour Detail's Daily Rate" choice. Before, the multipliers were one set for every workbook:
+  saving them in one changed them in all.
+- "One workbook" is the workbook's name without month and year: every month of it shares its
+  rates, and so does **Excel's recovered copy** ("… (AutoRecovered)", "(Recovered)",
+  "[Repaired]"), which until now counted as another workbook, without rates (and without its
+  months, place names and other settings: those follow it now too).
+- Rates saved before are kept: each workbook starts from its trades as saved and the multipliers
+  that were shared.
+- The rates window says it: "For this workbook only: DEMO A, every month of it … Saving here does
+  not change any other workbook; these have rates of their own: …"; "Multipliers (this workbook)".
+- Profile: a workbook's rates that this PC lacks come along (each workbook's own entry is merged).
+- Tests: `test_rates.py` (each workbook its own, a next month and a recovered copy sharing them,
+  rates saved before), `test_profile.py`, `e2e/rates-per-workbook.cjs`.
+
 ## Analysis: "← Back" off once back at the start (9 Dec 2026)
 
 - Going back with the browser's Back button to the view and filters Analysis opened with now

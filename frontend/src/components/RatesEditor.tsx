@@ -4,6 +4,9 @@ import { api, type RatesView } from "../api";
 /** The QS's standard daily rates per trade for this workbook's labour source, and the overtime
  * multipliers. Costing rates, not pay: every rupee figure says "at standard rates". Kept on this
  * PC; Excel is not changed. */
+/** "labour entry sheet indian" -> "INDIAN": the workbook as people call it. */
+const label = (kind: string) => kind.replace(/^labour entry sheet\s*/i, "").toUpperCase() || kind.toUpperCase();
+
 export function RatesEditor({ onSaved, onClose }: { onSaved: () => void; onClose: () => void }) {
   const [view, setView] = useState<RatesView | null>(null);
   const [rates, setRates] = useState<Record<string, string>>({});
@@ -49,13 +52,24 @@ export function RatesEditor({ onSaved, onClose }: { onSaved: () => void; onClose
   return (
     <div className="card rates-card">
       <div className="card-head">
-        <h3>Standard rates{view ? ` · ${view.source.toUpperCase()}` : ""}</h3>
+        <h3>Standard rates{view ? ` · ${label(view.source)}` : ""}</h3>
         <button className="link small" onClick={onClose}>Close</button>
       </div>
+      {view && (
+        <p className="rates-scope small">
+          For <b>this workbook only</b>: {label(view.source)}, every month of it (and Excel's recovered copy of it). Saving here does not
+          change any other workbook
+          {view.other_sources.length ? (
+            <>
+              ; these have rates of their own: <b>{view.other_sources.map(label).join(", ")}</b>
+            </>
+          ) : null}
+          .
+        </p>
+      )}
       <p className="muted small">
-        A standard daily rate per trade for this labour source, as the QS prices labour: <b>costing rates, not pay</b>. Every rupee figure
-        says "at standard rates" and none is shown per person. Kept on this PC; Excel is not changed.
-        {view?.other_sources.length ? ` Other labour sources with rates: ${view.other_sources.join(", ")}.` : ""}
+        A standard daily rate per trade, as the QS prices labour: <b>costing rates, not pay</b>. Every rupee figure says "at standard
+        rates" and none is shown per person. Kept on this PC; Excel is not changed.
       </p>
       {error && <p className="error-text">{error}</p>}
       {!view ? (
@@ -91,7 +105,7 @@ export function RatesEditor({ onSaved, onClose }: { onSaved: () => void; onClose
               </tbody>
             </table>
             <div className="rates-mult">
-              <b className="small">Multipliers</b>
+              <b className="small">Multipliers (this workbook)</b>
               {([
                 ["ot", "Overtime (normal day, Saturday)"],
                 ["sunday", "Sunday (every hour)"],

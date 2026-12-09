@@ -40,7 +40,7 @@ def test_rates_per_labour_source(small_snapshot, tmp_path):
         bad = c.post("/api/setup/rates", json={"trades": {"Helper": -5}})
         assert bad.status_code == 422
 
-    # another labour source (sub-contract) starts without rates; the multipliers are shared
+    # another workbook (sub-contract) has its own rates and multipliers: nothing shared
     other = practice(
         small_snapshot, tmp_path, "Labour Entry Sheet October 2026 - SUB CONTRACT.json"
     )
@@ -48,7 +48,30 @@ def test_rates_per_labour_source(small_snapshot, tmp_path):
         c.post("/api/setup/check")
         view = c.get("/api/setup/rates").json()
         assert view["trades"] == {} and view["other_sources"] == ["labour entry sheet indian"]
-        assert view["holiday"] == 2.5
+        assert view["holiday"] == 2.0  # its own, not INDIAN's 2.5
+        c.post("/api/setup/rates", json={"trades": {"Helper": 1800}, "ot": 1.25})
+
+    # back in INDIAN (next month, and Excel's recovered copy): its own rates, untouched
+    for name in ("Labour Entry Sheet November 2026 - INDIAN.json",
+                 "Labour Entry Sheet October 2026 - INDIAN(AutoRecovered).json"):
+        with TestClient(practice(small_snapshot, tmp_path, name)) as c:
+            c.post("/api/setup/check")
+            view = c.get("/api/setup/rates").json()
+            assert view["source"] == "labour entry sheet indian", name
+            assert view["trades"] == {"Barbender": 3200, "Helper": 2400} and view["ot"] == 1.5
+            assert view["holiday"] == 2.5 and view["other_sources"] == ["labour entry sheet sub contract"]
+
+
+def test_rates_saved_before_are_kept(tmp_path):
+    """Rates saved by the version before (trades per workbook, one set of multipliers for all)
+    are each workbook's starting values."""
+    from app.api.setup import book_rates, rates_for
+
+    old = {"sources": {"labour entry sheet indian": {"Helper": 2400}}, "use_worker_rates": {},
+           "ot": 1.75, "sunday": 1.5, "holiday": 2.0, "day_hours": 8.0}  # fmt: skip
+    r = book_rates(old, "Labour Entry Sheet December 2026 - INDIAN.xlsb")
+    assert r["trades"] == {"Helper": 2400} and r["ot"] == 1.75
+    assert rates_for(old, "Labour Entry Sheet December 2026 - Supply.xlsb") == {}
 
 
 def test_quantities_units_and_norms(small_snapshot, tmp_path):

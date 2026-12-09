@@ -1748,3 +1748,6 @@ html { scroll-padding-top: calc(var(--head, 0px) + 12px); }
   .modal-backdrop { padding: 8px; }
   .modal { padding: 14px; }
 }
+
+/* Standard rates: whose rates these are */
+.rates-scope { margin: 4px 0 6px; padding: 6px 10px; border-radius: 6px; background: var(--info-bg); color: var(--info); }

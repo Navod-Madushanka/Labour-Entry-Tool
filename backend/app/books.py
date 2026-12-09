@@ -21,6 +21,8 @@ MONTHS = "|".join(
 def workbook_kind(name: str) -> str:
     """The workbook's name without the month, the year, copy numbers and the extension."""
     text = Path(name).stem.lower()
+    # Excel's recovered copy is the same workbook (its rates, months, place names…)
+    text = re.sub(r"\((auto ?recovered|recovered|autosaved)\)|\[repaired\]", " ", text)
     text = re.sub(rf"\b({MONTHS})\b", " ", text)
     text = re.sub(r"\b(19|20)\d\d\b", " ", text)
     text = re.sub(r"\(\d+\)|\bcopy\b", " ", text)

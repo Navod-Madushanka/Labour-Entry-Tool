@@ -855,24 +855,37 @@ def set_plan(body: PlanRequest, request: Request) -> SetupState:
 
 # --- standard costing rates (the rupee lens) ------------------------------------------------
 
-RATES_KEY = (
-    "rates"  # in the settings file, for every workbook: {"sources": {kind: {trade: rate}}, …}
-)
+RATES_KEY = "rates"  # in the settings file: {"books": {kind: {trades, use_worker_rates, ot, …}}}
 DEFAULT_MULTIPLIERS = {"ot": 1.5, "sunday": 1.5, "holiday": 2.0, "day_hours": 8.0}
 
 
+def book_rates(saved: dict, workbook: str) -> dict:
+    """One workbook's own rates (its kind: the name without month and year, so every month of it
+    and its recovered copy share them): trade rates, the Daily Rate choice and the multipliers.
+    Saved before per workbook only for the trades, with one set of multipliers for all: those are
+    the starting values of a workbook that has none of its own yet."""
+    kind = workbook_kind(workbook)
+    own = (saved.get("books") or {}).get(kind) or {}
+    trades = own.get("trades", (saved.get("sources") or {}).get(kind, {}))
+    use = own.get("use_worker_rates", (saved.get("use_worker_rates") or {}).get(kind, False))
+    mult = {k: float(own.get(k, saved.get(k, v))) for k, v in DEFAULT_MULTIPLIERS.items()}
+    return {"trades": dict(trades or {}), "use_worker_rates": bool(use), **mult}
+
+
 def rates_for(saved: dict, workbook: str) -> dict:
-    """The rates of this workbook's labour source (its kind: INDIAN, SUB CONTRACT, …)."""
-    trades = (saved.get("sources") or {}).get(workbook_kind(workbook), {})
-    use_workers = bool((saved.get("use_worker_rates") or {}).get(workbook_kind(workbook)))
-    if not trades and not use_workers:
-        return {}
-    mult = {k: float(saved.get(k, v)) for k, v in DEFAULT_MULTIPLIERS.items()}
-    return {"trades": trades, "use_worker_rates": use_workers, **mult}
+    """The rates the analysis uses for this workbook ({} when it has none)."""
+    r = book_rates(saved, workbook)
+    return r if r["trades"] or r["use_worker_rates"] else {}
+
+
+def books_with_rates(saved: dict) -> list[str]:
+    kinds = set((saved.get("books") or {})) | set(saved.get("sources") or {})
+    return sorted(k for k in kinds if book_rates(saved, k)["trades"])
 
 
 class RatesView(BaseModel):
-    source: str  # the labour source: this workbook's kind
+    source: str  # the workbook these rates are for: its name without month and year
+    workbook: str = ""  # the open workbook's file name
     trades: dict[str, float]  # trade -> standard daily rate (Rs)
     known: list[str]  # trades of this workbook's workers, most workers first
     use_worker_rates: bool  # Labour Detail's Daily Rate column wins where filled
@@ -881,7 +894,7 @@ class RatesView(BaseModel):
     sunday: float
     holiday: float
     day_hours: float
-    other_sources: list[str]  # labour sources with rates already
+    other_sources: list[str]  # other workbooks with rates of their own
 
 
 class RatesRequest(BaseModel):
@@ -901,6 +914,7 @@ async def get_rates(request: Request) -> RatesView:
     session = _require(request)
     kind = workbook_kind(session.book.name)
     saved = session.settings.get_key(RATES_KEY)
+    mine = book_rates(saved, session.book.name)
     master = await run_service(request, lambda s: s.master_view())
     raw = await run_service(request, lambda s: s.master().workers)
     counts: dict[str, int] = {}
@@ -911,12 +925,13 @@ async def get_rates(request: Request) -> RatesView:
     worker_rates = sum(1 for w in raw if (v := as_number(w.daily_rate)) and v > 0)
     return RatesView(
         source=kind,
-        trades=(saved.get("sources") or {}).get(kind, {}),
+        workbook=session.book.name,
+        trades=mine["trades"],
         known=sorted(counts, key=lambda t: (-counts[t], t)),
-        use_worker_rates=bool((saved.get("use_worker_rates") or {}).get(kind)),
+        use_worker_rates=mine["use_worker_rates"],
         worker_rates=worker_rates,
-        other_sources=sorted(k for k, v in (saved.get("sources") or {}).items() if v and k != kind),
-        **{k: float(saved.get(k, v)) for k, v in DEFAULT_MULTIPLIERS.items()},
+        other_sources=[k for k in books_with_rates(saved) if k != kind],
+        **{k: mine[k] for k in DEFAULT_MULTIPLIERS},
     )
 
 
@@ -934,17 +949,11 @@ async def set_rates(body: RatesRequest, request: Request) -> RatesView:
         if not 0 < v <= 1_000_000:
             raise HTTPException(422, f"{v} is not a daily rate")
         trades[name] = round(float(v), 2)
-    sources = {**(saved.get("sources") or {}), kind: trades}
-    use = {**(saved.get("use_worker_rates") or {}), kind: body.use_worker_rates}
-    session.settings.set_key(
-        RATES_KEY,
-        sources=sources,
-        use_worker_rates=use,
-        ot=body.ot,
-        sunday=body.sunday,
-        holiday=body.holiday,
-        day_hours=body.day_hours,
-    )
+    # this workbook only: the other workbooks keep their own rates and multipliers
+    books = dict(saved.get("books") or {})
+    books[kind] = {"trades": trades, "use_worker_rates": body.use_worker_rates, "ot": body.ot,
+                   "sunday": body.sunday, "holiday": body.holiday, "day_hours": body.day_hours}  # fmt: skip
+    session.settings.set_key(RATES_KEY, books=books)
     _apply(request, session)
     return await get_rates(request)
 
