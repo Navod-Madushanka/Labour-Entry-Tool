@@ -1713,3 +1713,38 @@ button.sup-cal-cell { cursor: pointer; } button.sup-cal-cell:hover { outline: 2p
 .profile-step { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 10px 0; background: var(--row); }
 .profile-step h3 { margin: 0 0 4px; font-size: 15px; }
 .profile-result ul { margin: 4px 0 8px; padding-left: 18px; }
+
+/* Smaller screens. The top bar stays at the top only where it fits on one or two lines (wide and
+   tall enough); narrower or shorter, it scrolls away with the page instead of covering a third of
+   it. What else stays in sight sits under it (--head: its height while it stays, set by the page),
+   and a box that takes the focus scrolls clear of it. */
+html { scroll-padding-top: calc(var(--head, 0px) + 12px); }
+.analysis-sticky { top: var(--head, 0px); }
+.codes-tabs { top: var(--head, 0px); }
+.toast { top: calc(var(--head, 0px) + 8px); }
+@media (max-width: 1099px), (max-height: 700px) {
+  .statusbar { position: static; }
+}
+/* Phones: the bar in fewer rows. The tabs scroll sideways in one row (swipe), the brand is
+   shorter, the workbook menu takes the whole row. */
+@media (max-width: 640px) {
+  .statusbar { gap: 6px 10px; padding: 6px 10px; }
+  .statusbar .brand { font-size: 14px; }
+  nav.tabs { flex-wrap: nowrap; overflow-x: auto; flex: 1 1 100%; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  nav.tabs::-webkit-scrollbar { display: none; }
+  .statusbar .book-menu { flex: 1 1 100%; }
+  main { padding-left: 8px; padding-right: 8px; }
+  /* more tabs to the right: the last one fades out */
+  nav.tabs { -webkit-mask-image: linear-gradient(to right, #000 85%, transparent); mask-image: linear-gradient(to right, #000 85%, transparent); padding-right: 24px; }
+  /* "Add a worker" on one line, the day it goes to under it */
+  .entry-head h2 { flex-wrap: wrap; row-gap: 2px; }
+  .entry-head .entry-day { flex-basis: 100%; font-size: 15px; }
+}
+/* Every pop-up window fits the screen and scrolls inside itself when it is taller (a short laptop
+   screen, a phone): nothing at its bottom (a Save or Push button) is out of reach. */
+.modal { max-height: calc(100vh - 32px); overflow-y: auto; }
+.modal.wide > * { flex-shrink: 0; }
+@media (max-width: 640px) {
+  .modal-backdrop { padding: 8px; }
+  .modal { padding: 14px; }
+}

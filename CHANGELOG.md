@@ -1,5 +1,20 @@
 # Changelog
 
+## Smaller screens (9 Dec 2026)
+
+- **The top bar** stays at the top only where it fits (1100 px wide and 700 px tall, or more).
+  Narrower or shorter (a small laptop, a tablet, a phone) it scrolls away with the page, instead
+  of covering a quarter to a third of it as it grew to three or six rows.
+- A box that takes the focus (the Worker box) scrolls clear of the bar, so its label is never
+  hidden under it. What else stays in sight (Analysis filters, the Codes & registration tabs,
+  notices) sits right under the bar, or at the top when the bar scrolls away.
+- **Phones**: the tabs are one row you swipe sideways (the last fading out), the page's own tab
+  scrolled into sight; the workbook menu takes its own row; "Add a worker" with the day under it.
+- **Every pop-up window** fits the screen and scrolls inside itself when taller (Medical leave and
+  Ask an AI were cut off on a short screen, like Recover… before), its parts keeping their height.
+- Test: `e2e/small-screens.cjs` (the bar at five screen sizes, the phone tabs, four windows on a
+  1280×600 laptop and a phone).
+
 ## Profile: work on another PC without losing anything (9 Dec 2026)
 
 Seen: a colleague pushed into the same workbook from another PC, and that PC had no supervisors,

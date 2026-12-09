@@ -30,8 +30,33 @@ export function StatusBar(props: Props) {
   const savedText = savedAt ? savedAt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : null;
   const active = books.find((b) => b.active)?.name ?? status?.workbook ?? "";
   const backup = status?.backup ? `Backup: ${status.backup}` : "No backup yet";
+  // The bar's height while it stays at the top (0 where it scrolls away: small screens), as --head
+  // on the page: what else stays in sight sits under it, and a box taking the focus is not hidden.
+  const bar = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const fit = () => {
+      const pinned = getComputedStyle(el).position === "sticky";
+      document.documentElement.style.setProperty("--head", `${pinned ? el.offsetHeight : 0}px`);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    window.addEventListener("resize", fit);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, []);
+  // the page's tab in sight in the tab row (on a phone the row scrolls sideways)
+  useEffect(() => {
+    const tab = bar.current?.querySelector("nav.tabs a.active") as HTMLElement | null;
+    const row = tab?.parentElement;
+    if (tab && row && row.scrollWidth > row.clientWidth) row.scrollLeft = Math.max(0, tab.offsetLeft - row.clientWidth / 2 + tab.offsetWidth / 2);
+  }, [page]);
   return (
-    <header className="statusbar">
+    <header className="statusbar" ref={bar}>
       <strong className="brand" title="Pattern-Based Labour Entry Assistant">Labour Entry Assistant</strong>
       <nav className="tabs">
         <a href="#" className={page === "entry" ? "active" : ""}>

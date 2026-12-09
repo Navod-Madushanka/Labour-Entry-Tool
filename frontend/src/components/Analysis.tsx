@@ -153,17 +153,6 @@ export function Analysis({ master, month, loaded, total, onMasterChanged, user =
   // compact: tighter spacing for people who want more on one screen (remembered on this PC)
   const [compact, setCompact] = useState(() => store.get("labour.analysis.compact") === "1");
   useEffect(() => store.set("labour.analysis.compact", compact ? "1" : "0"), [compact]);
-  // the filters and view tabs stay in sight under the status bar while the page scrolls
-  const [barH, setBarH] = useState(0);
-  useEffect(() => {
-    const bar = document.querySelector(".statusbar") as HTMLElement | null;
-    if (!bar) return;
-    const fit = () => setBarH(bar.offsetHeight);
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(bar);
-    return () => ro.disconnect();
-  }, []);
   useEffect(() => store.set("labour.analysis.money", moneyOn ? "1" : "0"), [moneyOn]);
   const [ratesOpen, setRatesOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -411,7 +400,7 @@ export function Analysis({ master, month, loaded, total, onMasterChanged, user =
         </p>
       )}
 
-      <div className="analysis-sticky" style={{ top: barH }}>
+      <div className="analysis-sticky">
       <div className="filters card">
         <button
           className="analysis-back small"
