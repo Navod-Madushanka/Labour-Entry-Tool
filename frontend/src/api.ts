@@ -31,6 +31,21 @@ export interface Status {
 }
 
 /** Rolling snapshots: whole copies of the workbook (backend/app/snapshots.py). */
+export interface ProfileImport {
+  pushes: number;
+  cells: number;
+  supervisor_rows: number;
+  reviews: number;
+  lost_time: number;
+  saves: number;
+  settings: number;
+  supervisor_names: number;
+  months: number;
+  browser: Record<string, string>;
+  created: string | null;
+  notes: string[];
+}
+
 export interface StorageUsage {
   folder: string;
   parts: { key: string; label: string; mb: number; files: number }[];
@@ -707,6 +722,17 @@ export const api = {
   saveDescriptions: (descriptions: Record<string, string>) => call<SetupState>("POST", "/api/setup/descriptions", { descriptions }),
   setupOptions: (check_activities: boolean) => call<SetupState>("POST", "/api/setup/options", { check_activities }),
   storage: () => call<StorageUsage>("GET", "/api/storage"),
+  profileExport: async (browser: Record<string, string>): Promise<{ blob: Blob; name: string }> => {
+    const res = await fetch("/api/profile/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ browser }),
+    });
+    if (!res.ok) throw new ApiError(res.status, res.statusText);
+    const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "Labour Entry Tool profile.ltprofile";
+    return { blob: await res.blob(), name };
+  },
+  profileImport: (file: File) => send<ProfileImport>("/api/profile/import", file),
   storageClean: () => call<StorageCleaned>("POST", "/api/storage/clean"),
   timecards: () => call<TimeCardSheet[]>("GET", "/api/timecards"),
   epfAll: () => call<BookCards[]>("GET", "/api/timecards/epf/all"),

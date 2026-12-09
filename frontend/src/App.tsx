@@ -20,6 +20,7 @@ import { MedicalDialog } from "./components/MedicalDialog";
 import { NamePrompt } from "./components/NamePrompt";
 import { CommitResultView, Queue, type QueueItem } from "./components/Queue";
 import { StatusBar } from "./components/StatusBar";
+import { ProfileDialog } from "./components/ProfileDialog";
 import { RecoveryDialog } from "./components/RecoveryDialog";
 import { StoryNote, StoryReader } from "./components/StoryCorner";
 import { award as storyAward, dayState, refreshStories, setStoryEnabled, storyEnabled, todaysStory, type Award } from "./story";
@@ -153,6 +154,7 @@ export function App({ books, onSwitch, onAddWorkbook, onCloseBook, onChangeWorkb
   // earlier with a supervisor still keeps that supervisor.
   const [askSupervisor, setAskSupervisor] = useState(() => store.get("labour.askSupervisor") !== "0");
   const [recoverOpen, setRecoverOpen] = useState(false); // Recover pushed entries (change log)
+  const [profileOpen, setProfileOpen] = useState(false); // the profile: work on another PC
   const [lastRead, setLastRead] = useState<Date | null>(null);
   useEffect(() => {
     const sync = () => {
@@ -805,6 +807,7 @@ export function App({ books, onSwitch, onAddWorkbook, onCloseBook, onChangeWorkb
         historyTotal={master?.sheets.length ?? 0}
         onSave={save}
         onRecover={() => setRecoverOpen(true)}
+        onProfile={() => setProfileOpen(true)}
         autoSave={autoSave}
         onAutoSave={(on) => {
           setStatus((st) => (st ? { ...st, autosave: on } : st));
@@ -833,6 +836,7 @@ export function App({ books, onSwitch, onAddWorkbook, onCloseBook, onChangeWorkb
           },
         }}
       />
+      {profileOpen && <ProfileDialog onClose={() => setProfileOpen(false)} />}
       {recoverOpen && (
         <RecoveryDialog
           waiting={new Set(queue.map((q) => `${q.input.sheet}|${q.input.calling_name}`))}

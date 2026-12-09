@@ -19,6 +19,7 @@ from app.api import (
     bpbill,
     combined,
     recovery,
+    profile as profile_api,
     snapshots as snapshots_api,
     storage,
     entries,
@@ -212,6 +213,7 @@ def create_app(
     app.include_router(recovery.router)
     app.include_router(snapshots_api.router)
     app.include_router(storage.router)
+    app.include_router(profile_api.router)
 
     if (APP / "index.html").exists():  # the built entry UI (frontend/, `npm run build`)
         app.mount("/app", AppFiles(directory=APP, html=True), name="app")

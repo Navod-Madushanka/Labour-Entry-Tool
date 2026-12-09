@@ -1,5 +1,29 @@
 # Changelog
 
+## Profile: work on another PC without losing anything (9 Dec 2026)
+
+Seen: a colleague pushed into the same workbook from another PC, and that PC had no supervisors,
+no sheets per supervisor and no paper checks: they live in the tool's own files, not in Excel.
+
+- New **Profile…** (beside Recover…): **Save profile file** makes one file
+  (`Labour Entry Tool profile YYYY-MM-DD.ltprofile`) with everything the tool knows outside the
+  workbook: the change log (pushes and their cells, whose sheet each worker-day came from, paper
+  checks, lost time), the settings (supervisor names added or hidden, place names, descriptions,
+  rates, trade letters, limits, months, BP-bill layouts), the month history used by Analysis, and
+  this page's own data (the entries still waiting to be pushed, the page's choices). Not in it: the
+  workbooks, backups and whole copies.
+- On the other PC, **Take in a profile file…** merges it: what that PC lacks is added (pushes with
+  their cells, so they can be undone there; supervisors; checks; lost time; months of history; a
+  settings value that PC does not have; supervisor names from both); nothing there is overwritten,
+  and the same file taken in twice adds nothing. Waiting entries come back for workbooks with none
+  waiting there; the user's name there is kept. It says what was added, with "Reload the page".
+  Done both ways, it keeps two PCs in step.
+- So that copied-in rows (new numbers on that PC) never count as newer than local ones, "the
+  latest" is now by time: whose sheet a worker-day is, the latest check, lost time, the supervisor
+  list's order, the recent pushes, the change log's order, and save tracking.
+- Tests: `test_profile.py` (two PCs: supervisors, names, checks, settings, cells for undo, history;
+  twice adds nothing; newer local work kept; not a profile), `e2e/profile.cjs`.
+
 ## Recover…: "Clean up now" reachable (9 Dec 2026)
 
 - The Recover… window was limited to the screen's height but did not scroll, so on a laptop

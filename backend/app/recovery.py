@@ -213,10 +213,14 @@ def missing_pushes(service, path: str | None, since: str) -> MissingPushes | Non
         return None
     when, last_batch = saved
     fam = family(service.workbook.name)
+    # newer than the file's last push by time (a push copied in from another PC's profile gets a
+    # new, higher number whatever its time); the number only breaks a tie within one second
+    last_at = service.audit.batch_time(last_batch) if last_batch else None
+    mark = (last_at, last_batch) if last_at else (when, 0)
     after = [
         (bid, at)
         for bid, at, _u, workbook, kind in service.audit.done_batches()
-        if kind == "write" and family(workbook) == fam and bid > (last_batch or 0) and at < since
+        if kind == "write" and family(workbook) == fam and (at, bid) > mark and at < since
     ]
     if not after:
         return None

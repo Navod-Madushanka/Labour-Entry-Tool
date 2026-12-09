@@ -276,7 +276,7 @@ class AuditStore:
             rows = self._db.execute(
                 "SELECT o.* FROM sheet_owners o LEFT JOIN batches b ON b.id = o.batch_id"
                 " WHERE o.workbook = ? AND (o.batch_id IS NULL OR"
-                " (b.status = 'done' AND b.undone_by IS NULL)) ORDER BY o.id",
+                " (b.status = 'done' AND b.undone_by IS NULL)) ORDER BY o.created_at, o.id",
                 (workbook,),
             ).fetchall()
         latest: dict[tuple[str, str], Owned] = {}
@@ -322,7 +322,7 @@ class AuditStore:
         """The latest review of each (sheet, supervisor) of the workbook."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT * FROM sheet_reviews WHERE workbook = ? ORDER BY id", (workbook,)
+                "SELECT * FROM sheet_reviews WHERE workbook = ? ORDER BY created_at, id", (workbook,)
             ).fetchall()
         latest: dict[tuple[str, str], Review] = {}
         for r in rows:
@@ -349,7 +349,7 @@ class AuditStore:
         """The latest reason of each supervisor sheet and tag of each day (cleared: left out)."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT * FROM lost_time WHERE workbook = ? ORDER BY id", (workbook,)
+                "SELECT * FROM lost_time WHERE workbook = ? ORDER BY created_at, id", (workbook,)
             ).fetchall()
         latest: dict[tuple[str, str | None], Lost] = {}
         for r in rows:
@@ -364,7 +364,7 @@ class AuditStore:
         with self._lock:
             rows = self._db.execute(
                 "SELECT supervisor, MAX(created_at) AS last, MAX(id) AS n FROM sheet_owners"
-                " GROUP BY supervisor ORDER BY n DESC"
+                " GROUP BY supervisor ORDER BY last DESC, n DESC"
             ).fetchall()
         return [(r["supervisor"], r["last"]) for r in rows]
 
@@ -382,17 +382,24 @@ class AuditStore:
         """(when, newest batch in it) of the latest save to this file, None if never saved here."""
         with self._lock:
             r = self._db.execute(
-                "SELECT created_at, last_batch FROM saves WHERE path = ? ORDER BY id DESC LIMIT 1",
+                "SELECT created_at, last_batch FROM saves WHERE path = ?"
+                " ORDER BY created_at DESC, id DESC LIMIT 1",
                 (path,),
             ).fetchone()
         return (r["created_at"], r["last_batch"]) if r else None
+
+    def batch_time(self, batch_id: int) -> str | None:
+        """When a batch was written, as stored (ISO text)."""
+        with self._lock:
+            r = self._db.execute("SELECT created_at FROM batches WHERE id = ?", (batch_id,)).fetchone()
+        return r["created_at"] if r else None
 
     def done_batches(self) -> list[tuple[int, str, str, str, str]]:
         """(id, created_at, user, workbook, kind) of every batch written to Excel, oldest first."""
         with self._lock:
             rows = self._db.execute(
                 "SELECT id, created_at, user, workbook, kind FROM batches WHERE status = 'done'"
-                " ORDER BY id"
+                " ORDER BY created_at, id"
             ).fetchall()
         return [(r["id"], r["created_at"], r["user"], r["workbook"], r["kind"]) for r in rows]
 
@@ -403,8 +410,8 @@ class AuditStore:
     def recent(self, limit: int = 20, workbook: str | None = None) -> list[Batch]:
         """The latest batches, of one workbook when given (the log is shared by all of them)."""
         if workbook is None:
-            return self._batches("", "ORDER BY b.id DESC LIMIT ?", (limit,))
-        where, tail = "WHERE b.workbook = ?", "ORDER BY b.id DESC LIMIT ?"
+            return self._batches("", "ORDER BY b.created_at DESC, b.id DESC LIMIT ?", (limit,))
+        where, tail = "WHERE b.workbook = ?", "ORDER BY b.created_at DESC, b.id DESC LIMIT ?"
         return self._batches(where, tail, (workbook, limit))
 
     def changes(self, batch_id: int) -> list[Change]:
