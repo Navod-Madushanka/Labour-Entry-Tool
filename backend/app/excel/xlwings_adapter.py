@@ -660,10 +660,11 @@ class XlwingsWorkbook:
 
         src = self._sheet(sheet)
         values, _ = self.card_block(sheet)
-        epf_cell, epf_style = self._com(lambda: self._epf_cell(src, values))
+        found_cell, epf_style = self._com(lambda: self._epf_cell(src, values))
         app = self.book.app
 
         def build() -> CardCopy:
+            epf_cell = found_cell  # its own name here: build() changes it (the merged box's first cell)
             ps = src.api.PageSetup
             # A1:K45 only: Excel can give the print area with the sheet's name ('Time Card'!$B$1:$I$42),
             # which on the copy would point back at the card itself

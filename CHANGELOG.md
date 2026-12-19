@@ -1,5 +1,14 @@
 # Changelog
 
+## Time cards: fixed "cannot access local variable 'epf_cell'" (19 Dec 2026)
+
+- **Fixed:** the preview and printing of the tool's copy failed with Excel error "cannot access
+  local variable 'epf_cell' …", a mistake in the previous version.
+- New test: the Excel side of the copy (open, fill, the check, print, close) now runs in the tests
+  against a stand-in for Excel, so a mistake like this one is caught before it reaches you. The
+  stand-in is laid out like the External card: the protected sheet, the print area with the
+  sheet's name, the NIC No. kept as text, and G1 left as Excel fills it.
+
 ## Time cards: every card checked before it prints; headers and footers copied (19 Dec 2026)
 
 - **A check on every card** of the tool's copy: after Excel fills the card and the tool fills its
