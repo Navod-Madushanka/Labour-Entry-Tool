@@ -1,5 +1,23 @@
 # Changelog
 
+## Time cards: unseen shapes stay unseen; no card copy kept on the PC (19 Dec 2026)
+
+- **Shapes:** a drawn line or text box made white (the dotted line above "Checked By") no longer
+  prints black in black and white. On the tool's copy, a shape whose lines and text are white and
+  which has no fill is taken off; a white box that may cover something keeps its fill and loses
+  its white line and white text. Pictures (the logo), charts and controls are kept. Only the copy
+  changes, never the workbook's card.
+- **Nothing kept on the PC:**
+  - the hidden copy is never saved: Excel's AutoRecover is off for it (no copy saved during a
+    long run or after a crash), and it is marked as having nothing to save, so if Excel is closed
+    while a copy is still open it does not ask "Save changes to Book2?";
+  - open copies are closed without saving when the tool stops (as well as after a run, when the
+    preview closes, and when Excel is reconnected);
+  - the preview's PDF is removed as soon as it has been read (tried again for a few seconds while
+    Windows or Excel still holds it); the page asks the browser not to keep it.
+  - Printed jobs leave the Windows print queue once printed, unless the printer is set to "Keep
+    printed documents" (a printer setting, Printer properties > Advanced).
+
 ## Time cards: text made white stays unseen in black and white (19 Dec 2026)
 
 - **Fixed:** parts of the card a company no longer uses and hides by making the text white (the

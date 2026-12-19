@@ -87,6 +87,21 @@ def shows_name(value: Any, calling_name: str) -> bool:
     return _shown(value).strip().casefold() == calling_name.strip().casefold()
 
 
+def remove_folder(path, tries: int = 20, pause: float = 0.25) -> bool:
+    """Remove a temporary folder (a preview's PDF), trying again for a few seconds while Windows
+    or Excel still holds a file in it. True: gone."""
+    import shutil
+    import time
+    from pathlib import Path
+
+    for _ in range(tries):
+        shutil.rmtree(path, ignore_errors=True)
+        if not Path(path).exists():
+            return True
+        time.sleep(pause)
+    return False
+
+
 def header_text(text: str, book_name: str, folder: str) -> str:
     """A header/footer of the card for the copy: the file name (&F) and folder (&Z) codes would
     print the copy's own ("Book2"), so they become the workbook's, as text (& doubled)."""

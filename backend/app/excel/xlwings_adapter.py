@@ -321,6 +321,78 @@ def _whiteish(color: Any) -> bool:
     return n >= 0 and all((n >> s) & 255 >= 240 for s in (0, 8, 16))
 
 
+_PICTURES = (11, 13)  # msoLinkedPicture, msoPicture: a logo, kept as it is
+_DRAWN = (1, 2, 5, 9, 17)  # autoshape, callout, freeform, line, text box (charts, controls: kept)
+
+
+def _shape_parts(s: Any) -> dict:
+    """The colours of what a shape shows (None: that part not shown)."""
+    out: dict = {"line": None, "fill": None, "text": None}
+    try:
+        ln = s.Line
+        if int(ln.Visible) != 0 and float(ln.Transparency) < 1:
+            out["line"] = ln.ForeColor.RGB
+    except Exception:
+        pass
+    try:
+        f = s.Fill
+        if int(f.Visible) != 0 and float(f.Transparency) < 1:
+            out["fill"] = f.ForeColor.RGB
+    except Exception:
+        pass
+    try:
+        tf = s.TextFrame2
+        if int(tf.HasText) != 0:
+            out["text"] = tf.TextRange.Font.Fill.ForeColor.RGB
+    except Exception:
+        pass
+    return out
+
+
+def _hide_unseen_shapes(dst: Any) -> int:
+    """Shapes on the copy whose lines and text are white (a dotted line above "Checked By"): black
+    and white printing would print them black. One with no fill is taken off the copy; one with a
+    fill (it may cover something) keeps its fill and loses its white line and white text. Pictures
+    (a logo), charts and controls are kept. Only the copy changes. Returns how many changed."""
+    changed = 0
+    try:
+        shapes = dst.api.Shapes
+        count = int(shapes.Count)
+    except Exception:
+        return 0
+    for i in range(count, 0, -1):
+        try:
+            s = shapes.Item(i)
+            kind = int(s.Type)
+            if kind in _PICTURES:
+                continue
+            if kind == 6:  # a group: taken off when every shape in it is unseen
+                items = s.GroupItems
+                parts = [_shape_parts(items.Item(j)) for j in range(1, int(items.Count) + 1)]
+                if all(p["fill"] is None and all(_whiteish(v) for v in (p["line"], p["text"]) if v is not None)
+                       for p in parts):  # fmt: skip
+                    s.Delete()
+                    changed += 1
+                continue
+            if kind not in _DRAWN:
+                continue
+            p = _shape_parts(s)
+            if p["fill"] is None:
+                if all(_whiteish(v) for v in (p["line"], p["text"]) if v is not None):
+                    s.Delete()
+                    changed += 1
+                continue
+            if p["line"] is not None and _whiteish(p["line"]):
+                s.Line.Visible = 0
+                changed += 1
+            if p["text"] is not None and _whiteish(p["text"]) and _whiteish(p["fill"]):
+                s.TextFrame2.TextRange.Text = ""
+                changed += 1
+        except Exception:  # a shape Excel will not describe: left as it is
+            continue
+    return changed
+
+
 def _a1_rc(cell: str) -> tuple[int, int]:
     m = re.match(r"([A-Z]+)(\d+)", cell)
     return int(m.group(2)), col_to_index(m.group(1))
@@ -691,6 +763,10 @@ class XlwingsWorkbook:
                 nb.api.Windows(1).Visible = False
             except Exception:
                 pass
+            try:  # never saved: not by Excel's AutoRecover either, during a long run or a crash
+                nb.api.EnableAutoRecover = False
+            except Exception:
+                pass
             dst = nb.sheets[0]
             try:
                 dst.api.Name = sheet  # a header's sheet name code (&A) prints the card's name
@@ -773,6 +849,7 @@ class XlwingsWorkbook:
                 except Exception:
                     pass
             blank = self._invisible_text(src, area) - {epf_cell}
+            _hide_unseen_shapes(dst)  # a white line or text box: not printed black in black and white
             if bool(ps.BlackAndWhite):  # Excel prints white lines black too: not on the copy
                 self._clear_white_borders(dst, area)
             return CardCopy(sheet=sheet, area=area, epf_cell=epf_cell, book=nb, dst=dst,
@@ -815,6 +892,10 @@ class XlwingsWorkbook:
                 c.Value2 = epf or None
 
             self._com(put)
+        try:  # nothing to save: Excel does not ask "Save changes to Book2?" if left open
+            copy.book.api.Saved = True
+        except Exception:
+            pass
         shown = self._com(lambda: src.api.Range(cell).Value2)
         if not shows_name(shown, calling_name):
             raise CardCheckError(

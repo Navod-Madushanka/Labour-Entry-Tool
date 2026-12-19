@@ -3,6 +3,7 @@ stand-in for Excel's COM objects: no Excel here, but every line of the copy, fil
 runs (a mistake like a variable used before it is set shows up here, not on the user's PC).
 Made-up data only."""
 
+import copy as _copy
 import re
 from types import SimpleNamespace
 
@@ -119,6 +120,7 @@ class Rng:
         dest.sh.merged = list(self.sh.merged)
         for name in ("formats", "fonts", "fills", "borders"):
             getattr(dest.sh, name).update(getattr(self.sh, name))
+        dest.sh.shapes = _copy.deepcopy(self.sh.shapes)  # pictures and drawn shapes come along
 
 
 class Sheet:
@@ -126,12 +128,19 @@ class Sheet:
         self.Name, self.Parent = name, book_api
         self.cells, self.formulas, self.merged, self.formats = {}, set(), [], {}
         self.fonts, self.fills, self.borders = {}, {}, {}  # (r, c) -> colour; (r, c, edge) -> (colour, style)
+        self.shapes: list = []
+
         self.protected, self.unlocked = protected, unlocked
         self.PageSetup = SimpleNamespace(PrintArea="", Orientation=1, PaperSize=9, Zoom=False, FitToPagesWide=1,
                                          FitToPagesTall=1, CenterFooter="&F &A", LeftHeader="",
                                          BlackAndWhite=False)  # fmt: skip
         self.printed = 0
         self.api = self
+
+    @property
+    def Shapes(self):  # noqa: N802
+        sh = self
+        return SimpleNamespace(Count=len(sh.shapes), Item=lambda i: sh.shapes[i - 1])
 
     def Range(self, a):  # noqa: N802
         a = a.replace("$", "")
@@ -267,3 +276,42 @@ def test_text_no_one_sees_stays_unseen_in_black_and_white():
     copy2 = wb2.card_copy_open(card2.Name)
     assert card2.borders[(12, 8, 8)][1] == -4118 and copy2.dst.borders[(12, 8, 8)][1] == -4118
     assert "H12" in copy2.blank
+
+
+class Shape:
+    def __init__(self, name, kind, line=None, fill=None, text=None, text_color=0):
+        self.Name, self.Type = name, kind
+        self.Line = SimpleNamespace(Visible=-1 if line is not None else 0, Transparency=0.0,
+                                    ForeColor=SimpleNamespace(RGB=line if line is not None else 0))  # fmt: skip
+        self.Fill = SimpleNamespace(Visible=-1 if fill is not None else 0, Transparency=0.0,
+                                    ForeColor=SimpleNamespace(RGB=fill if fill is not None else 0))  # fmt: skip
+        self.TextFrame2 = SimpleNamespace(HasText=-1 if text else 0, TextRange=SimpleNamespace(
+            Text=text or "", Font=SimpleNamespace(Fill=SimpleNamespace(ForeColor=SimpleNamespace(RGB=text_color)))))
+        self.deleted = False
+
+    def Delete(self):  # noqa: N802
+        self.deleted = True
+
+
+WHITE = 16777215
+
+
+def test_unseen_shapes_and_nothing_kept():
+    wb, card, app = _card()
+    card.PageSetup.BlackAndWhite = True
+    card.shapes = [
+        Shape("dotted line", 9, line=WHITE),  # above "Checked By": white
+        Shape("logo", 13),  # a picture: kept
+        Shape("signature line", 9, line=0),  # black: seen, kept
+        Shape("Checked By box", 17, text="Checked By", text_color=WHITE),  # white text, no fill
+        Shape("cover", 1, line=WHITE, fill=WHITE),  # a white box over something: kept, line hidden
+    ]
+    copy = wb.card_copy_open(card.Name)
+    by = {s.Name: s for s in copy.dst.shapes}
+    assert by["dotted line"].deleted and by["Checked By box"].deleted
+    assert not by["logo"].deleted and not by["signature line"].deleted and not by["cover"].deleted
+    assert by["cover"].Line.Visible == 0
+    assert not any(s.deleted for s in card.shapes)  # the workbook's card: not changed
+    # never saved: no AutoRecover; nothing to save if Excel is closed with the copy still open
+    wb.card_copy_fill(copy, "D8", "INR-02", "12345")
+    assert app.made[0].api.EnableAutoRecover is False and app.made[0].api.Saved is True

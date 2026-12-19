@@ -1342,23 +1342,28 @@ class EntryService:
         """The card as it will print for this worker, as a PDF; the calling name cell is put back."""
         import tempfile
 
+        from app.cardcopy import remove_folder
+
         self._check_card_target(sheet, cell)
         if calling_name not in {w.calling_name for w in self.master().workers}:
             raise KeyError(f"{calling_name} is not in Labour Detail.")
         original = self.timecard_cell(sheet, cell)
+        # the PDF lives only until it is read: its folder is removed after (tried again while Excel
+        # still holds the file), so no card is kept on the PC
+        tmp = Path(tempfile.mkdtemp(prefix="card-"))
         try:
-            with tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp) / "card.pdf"
-                self.last_epf = None
-                if copy:
-                    card, _ = self._fill_copy(sheet, cell, calling_name, epf)
-                    self.workbook.card_copy_pdf(card, path)
-                else:
-                    self.workbook.card_pdf(sheet, cell, calling_name, path)
-                if not path.exists():
-                    raise WorkbookError("Excel did not make the preview.")
-                return path.read_bytes()
+            path = tmp / "card.pdf"
+            self.last_epf = None
+            if copy:
+                card, _ = self._fill_copy(sheet, cell, calling_name, epf)
+                self.workbook.card_copy_pdf(card, path)
+            else:
+                self.workbook.card_pdf(sheet, cell, calling_name, path)
+            if not path.exists():
+                raise WorkbookError("Excel did not make the preview.")
+            return path.read_bytes()
         finally:
+            remove_folder(tmp)
             self.restore_timecard_cell(sheet, cell, original)
 
     def use_printer(self, name: str) -> str | None:

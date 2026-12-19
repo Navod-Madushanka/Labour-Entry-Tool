@@ -407,3 +407,25 @@ def test_a_card_failing_the_check_is_not_printed(small_snapshot, tmp_path):
         c.post("/api/timecards/resume")
         job = wait_done(c)
         assert job["error"] is None and job["printed"] == ["INB-01", "INC-02", "INH-03"]
+
+
+def test_preview_leaves_no_file(small_snapshot, tmp_path, monkeypatch):
+    """The preview's PDF is removed once read: no card is kept on the PC."""
+    import tempfile
+
+    from app.cardcopy import remove_folder
+
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    app = practice_app(small_snapshot, tmp_path)
+    with TestClient(app) as c:
+        for copy in (True, False):
+            r = c.post("/api/timecards/preview",
+                       json={"sheet": "Time Card (External)", "cell": "E8", "name": "INC-02", "tool_copy": copy})  # fmt: skip
+            assert r.status_code == 200
+    assert list(temp.iterdir()) == []
+    gone = tmp_path / "x"
+    gone.mkdir()
+    (gone / "card.pdf").write_bytes(b"%PDF")
+    assert remove_folder(gone) and not gone.exists()

@@ -115,6 +115,15 @@ def create_app(
         evening.cancel()
         saver.cancel()
         tidy.cancel()
+        # the tool's hidden card copies (app/cardcopy.py): closed without saving, not left in Excel
+        if app.state.worker is not None:
+            for book in list(getattr(app.state.session, "books", {}).values()):
+                service = getattr(book, "service", None)
+                if service is not None and getattr(service, "_card_copies", None):
+                    try:
+                        app.state.worker.call(service.close_card_copies)
+                    except Exception:  # Excel gone: nothing left open
+                        pass
         if app.state.worker is not None:
             app.state.worker.stop()
         app.state.session.cleanup()
