@@ -147,22 +147,29 @@ def _filled_right_of(values, formulas, r: int, c: int) -> int | None:
     return None
 
 
+def label_at(values: Sequence[Sequence[object]], label: re.Pattern, rows=None) -> tuple[int, int] | None:
+    """(row, column), from 0, of the first cell whose text is this label (in these rows only)."""
+    for r in rows if rows is not None else range(len(values)):
+        if not 0 <= r < len(values):
+            continue
+        for c, v in enumerate(values[r]):
+            if isinstance(v, str) and label.match(v):
+                return r, c
+    return None
+
+
 def epf_value_cell(values: Sequence[Sequence[object]], formulas: Sequence[Sequence[object]]) -> str | None:
     """The cell beside the card's "EPF No." label (where the tool's copy gets the EPF number): the
-    first filled cell right of it, else the column of the NIC No. value in the rows around it."""
-    for r, row in enumerate(values):
-        for c, v in enumerate(row):
-            if not (isinstance(v, str) and EPF_LABEL.match(v)):
-                continue
-            col = _filled_right_of(values, formulas, r, c)
-            if col is None:
-                for rr in (r + 1, r - 1, r + 2):
-                    line = values[rr] if 0 <= rr < len(values) else []
-                    nic = next((i for i, x in enumerate(line) if isinstance(x, str) and NIC_LABEL.match(x)), None)
-                    if nic is not None and (col := _filled_right_of(values, formulas, rr, nic)) is not None:
-                        break
-            return f"{index_to_col(col + 1)}{r + 1}" if col is not None else None
-    return None
+    first filled cell right of it, else the column of the NIC No. value in the rows around it.
+    (Excel: the adapter looks at the cells themselves, so a card showing no worker works too.)"""
+    pos = label_at(values, EPF_LABEL)
+    if pos is None:
+        return None
+    r, c = pos
+    col = _filled_right_of(values, formulas, r, c)
+    if col is None and (nic := label_at(values, NIC_LABEL, (r + 1, r - 1, r + 2))):
+        col = _filled_right_of(values, formulas, *nic)
+    return f"{index_to_col(col + 1)}{r + 1}" if col is not None else None
 
 
 def wants_epf(sheet: str) -> bool:

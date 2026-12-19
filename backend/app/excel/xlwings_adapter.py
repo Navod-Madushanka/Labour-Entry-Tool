@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime as dt
 import fnmatch
 import logging
+import re
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -644,23 +645,29 @@ class XlwingsWorkbook:
         borders, fonts), column widths, row heights, pictures and page setup. Excel refusing to
         copy from the protected card: said, and the card prints as before."""
         from app.cardcopy import CardCopy
-        from app.timecards import epf_value_cell
 
         src = self._sheet(sheet)
-        values, formulas = self.card_block(sheet)
-        epf_cell = epf_value_cell(values, formulas)
+        values, _ = self.card_block(sheet)
+        epf_cell = self._com(lambda: self._epf_cell(src, values))
         app = self.book.app
 
         def build() -> CardCopy:
             ps = src.api.PageSetup
-            area = str(ps.PrintArea or "").replace("$", "") or str(src.api.UsedRange.Address).replace("$", "")
-            area = area.split(",")[0]  # one print area (the card)
+            # A1:K45 only: Excel can give the print area with the sheet's name ('Time Card'!$B$1:$I$42),
+            # which on the copy would point back at the card itself
+            area = str(ps.PrintArea or "") or str(src.api.UsedRange.Address)
+            area = area.split(",")[0].split("!")[-1].replace("$", "").replace("'", "").strip()
+            if not re.fullmatch(r"[A-Z]{1,3}\d+(:[A-Z]{1,3}\d+)?", area):
+                raise WorkbookError(f"{sheet}: print area {area!r} not understood. Choose \"Excel's card\".")
             nb = app.books.add()
             try:
                 nb.api.Windows(1).Visible = False
             except Exception:
                 pass
             dst = nb.sheets[0]
+            if str(dst.api.Parent.Name) != str(nb.api.Name) or str(nb.api.Name) == str(self.book.api.Name):
+                self._close_own_copy(nb)
+                raise WorkbookError("The tool's copy did not open as a workbook of its own. Choose \"Excel's card\".")
             try:
                 src.api.Range(area).Copy(dst.api.Range(area))  # formats, merged cells, pictures
             except Exception as exc:
@@ -706,16 +713,48 @@ class XlwingsWorkbook:
     def card_copy_fill(self, copy, cell: str, calling_name: str, epf) -> None:
         """This worker's card: Excel fills the card, its values go into the copy, then the EPF."""
         src = self._sheet(copy.sheet)
-        self._com(lambda: setattr(src.range(cell), "value", calling_name))
+        try:
+            self._com(lambda: setattr(src.range(cell), "value", calling_name))
+        except WorkbookError as exc:
+            raise type(exc)(f"Putting {calling_name} in {copy.sheet} {cell}: {exc}") from exc
         self._com(self.book.app.calculate)
         # Excel's raw values (dates and times as numbers: the copy has the card's formats); an error
         # cell comes as its code and is written as its text (#N/A)
         raw = self._com(lambda: src.api.Range(copy.area).Value2)
         rows = raw if isinstance(raw, tuple) else ((raw,),)
         vals = tuple(tuple(_XL_ERRORS.get(v, "#VALUE!") if type(v) is int else v for v in row) for row in rows)
-        self._com(lambda: setattr(copy.dst.api.Range(copy.area), "Value2", vals))
-        if epf is not None and copy.epf_cell:
-            self._com(lambda: setattr(copy.dst.range(copy.epf_cell), "value", epf or None))
+        try:
+            self._com(lambda: setattr(copy.dst.api.Range(copy.area), "Value2", vals))
+        except WorkbookError as exc:
+            raise type(exc)(f"Writing the tool's copy ({copy.area}): {exc}") from exc
+        if epf is not None and copy.epf_cell:  # the top-left cell when it is merged
+            self._com(lambda: setattr(copy.dst.api.Range(copy.epf_cell).MergeArea.Cells(1, 1), "Value2", epf or None))
+
+    @staticmethod
+    def _epf_cell(src: Any, values) -> str | None:
+        """Where the EPF number goes, from the cells themselves (not what they show now: a card
+        showing no worker has empty cells): the first cell with a formula or a value right of the
+        "EPF No." label, else the column of the NIC No. value cell in the next rows."""
+        from app.timecards import EPF_LABEL, NIC_LABEL, label_at
+
+        def after(r: int, c: int) -> int:  # first column (from 1) right of the label's merged cells
+            m = src.api.Cells(r + 1, c + 1).MergeArea
+            return int(m.Column) + int(m.Columns.Count)
+
+        def filled(r: int, col: int) -> bool:
+            cell = src.api.Cells(r + 1, col)
+            return bool(cell.HasFormula) or bool(str(cell.Value2 or "").strip())
+
+        pos = label_at(values, EPF_LABEL)
+        if pos is None:
+            return None
+        r, c = pos
+        start = after(r, c)
+        col = next((x for x in range(start, start + 8) if filled(r, x)), None)
+        if col is None and (nic := label_at(values, NIC_LABEL, (r + 1, r - 1, r + 2))):
+            s = after(*nic)
+            col = next((x for x in range(s, s + 6) if filled(nic[0], x)), s)
+        return f"{index_to_col(col)}{r + 1}" if col else None
 
     def card_copy_print(self, copy, copies: int = 1) -> None:
         app = self.book.app

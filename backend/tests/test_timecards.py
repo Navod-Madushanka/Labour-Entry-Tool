@@ -322,3 +322,46 @@ def test_epf_value_cell():
     assert epf_value_cell(vals, vals) == "D1"
     assert epf_value_cell([["Name", "x"]], [["Name", "x"]]) is None
     assert wants_epf("Time Card (External)") and not wants_epf("Time Card (Internal)")
+
+
+class _Cell:
+    def __init__(self, sheet, r, c):
+        self.sheet, self.r, self.c = sheet, r, c
+
+    @property
+    def MergeArea(self):  # noqa: N802 (Excel's names)
+        for (r, c, n) in self.sheet.merged:
+            if r == self.r and c <= self.c < c + n:
+                return type("M", (), {"Column": c, "Columns": type("C", (), {"Count": n})()})()
+        return type("M", (), {"Column": self.c, "Columns": type("C", (), {"Count": 1})()})()
+
+    @property
+    def HasFormula(self):  # noqa: N802
+        return (self.r, self.c) in self.sheet.formulas
+
+    @property
+    def Value2(self):  # noqa: N802
+        return self.sheet.values.get((self.r, self.c))
+
+
+class _Sheet:  # Excel's cells, as COM gives them (rows and columns from 1)
+    def __init__(self, values, formulas=(), merged=()):
+        self.values, self.formulas, self.merged = values, set(formulas), merged
+        self.api = self
+
+    def Cells(self, r, c):  # noqa: N802
+        return _Cell(self, r, c)
+
+
+def test_epf_cell_found_from_the_cells_not_what_they_show():
+    """Laid out like the real cards: External has nothing beside "EPF No." (B1:C1) and the NIC No.
+    lookup in D2 (a hidden formula, empty while the card shows no worker): D1. Internal has its
+    EPF formula in G1: G1."""
+    from app.excel.xlwings_adapter import XlwingsWorkbook
+
+    block = [[None, "EPF No.", None, None], [None, "NIC No.", None, None]]
+    ext = _Sheet({(1, 2): "EPF No.", (2, 2): "NIC No."}, formulas={(2, 4)}, merged=[(1, 2, 2), (2, 2, 2)])
+    assert XlwingsWorkbook._epf_cell(ext, block) == "D1"
+    inn = _Sheet({(1, 2): "EPF No.", (2, 2): "NIC No."}, formulas={(1, 7), (2, 4)}, merged=[(1, 2, 2), (2, 2, 2)])
+    assert XlwingsWorkbook._epf_cell(inn, block) == "G1"
+    assert XlwingsWorkbook._epf_cell(inn, [["Name"]]) is None

@@ -1,5 +1,17 @@
 # Changelog
 
+## Time cards: the tool's copy works on the External card (19 Dec 2026)
+
+- **Fixed:** the preview of the External card failed with "Excel refused to change a protected
+  cell". Excel can give a card's print area with the sheet's name in it, and the tool's copy then
+  pointed back at the protected card itself. The tool now takes the cells only (B1:I42), and checks
+  that its copy is a workbook of its own before writing to it.
+- **Fixed:** "No EPF No. label found" on the External card. The EPF box was looked for by what the
+  card showed at that moment (empty while the card shows no worker). It is now found from the
+  cells themselves: the cell with a formula or value beside "EPF No.", else the column of the NIC
+  No. cell (D1 on the External card). A merged EPF box gets the number in its first cell.
+- An error now says which step failed (putting the calling name in the card, or writing the copy).
+
 ## Time cards: the tool's copy of the card, with the EPF No. (19 Dec 2026)
 
 - Time cards now print from **the tool's own copy** of the card instead of Excel's card. Excel
