@@ -28,6 +28,9 @@ class CardCopy:
     # cells hidden under a merged box (not its first cell): never printed, and Excel keeps only the
     # first cell's value on the copy, so the check leaves them out (C6 under "Site" B6:C6)
     hidden: set = field(default_factory=set)
+    # cells whose text cannot be seen (white, or the colour of the cell's fill: "Checked By" a
+    # company stopped using): left empty on the copy, so black and white does not print them black
+    blank: set = field(default_factory=set)
 
 
 from app.excel.adapter import WorkbookError  # noqa: E402

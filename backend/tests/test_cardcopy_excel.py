@@ -22,7 +22,37 @@ def _rc(a1: str) -> tuple[int, int]:
 class Rng:
     def __init__(self, sh, r1, c1, r2=None, c2=None):
         self.sh, self.r1, self.c1, self.r2, self.c2 = sh, r1, c1, r2 or r1, c2 or c1
-        self.Font = SimpleNamespace(ColorIndex=None)
+
+    def _all(self):
+        return [(r, c) for r in range(self.r1, self.r2 + 1) for c in range(self.c1, self.c2 + 1)]
+
+    def _one(self, values):  # Excel: one value for the range, or None when they differ
+        values = set(values)
+        return values.pop() if len(values) == 1 else None
+
+    @property
+    def Font(self):  # noqa: N802
+        return SimpleNamespace(Color=self._one(self.sh.fonts.get(k, 0) for k in self._all()), ColorIndex=None)
+
+    @property
+    def Interior(self):  # noqa: N802
+        fills = [self.sh.fills.get(k) for k in self._all()]
+        return SimpleNamespace(Pattern=-4142 if all(f is None for f in fills) else 1,
+                               Color=self._one(16777215 if f is None else f for f in fills))  # fmt: skip
+
+    def Borders(self, edge):  # noqa: N802
+        rng, keys = self, [(r, c, edge if edge != 11 else 10) for r, c in self._all()]
+
+        class B:
+            Color = property(lambda b: rng._one(rng.sh.borders.get(k, (0, -4142))[0] for k in keys))
+            LineStyle = property(lambda b: rng._one(rng.sh.borders.get(k, (0, -4142))[1] for k in keys))
+
+            @LineStyle.setter
+            def LineStyle(b, v):  # noqa: N802
+                for k in keys:
+                    rng.sh.borders[k] = (0, v)
+
+        return B()
 
     Row = property(lambda s: s.r1)
     Column = property(lambda s: s.c1)
@@ -87,16 +117,19 @@ class Rng:
 
     def Copy(self, dest):  # noqa: N802 (formats, merged cells; the values are written after)
         dest.sh.merged = list(self.sh.merged)
-        dest.sh.formats.update(self.sh.formats)
+        for name in ("formats", "fonts", "fills", "borders"):
+            getattr(dest.sh, name).update(getattr(self.sh, name))
 
 
 class Sheet:
     def __init__(self, name, book_api, protected=False, unlocked=None):
         self.Name, self.Parent = name, book_api
         self.cells, self.formulas, self.merged, self.formats = {}, set(), [], {}
+        self.fonts, self.fills, self.borders = {}, {}, {}  # (r, c) -> colour; (r, c, edge) -> (colour, style)
         self.protected, self.unlocked = protected, unlocked
         self.PageSetup = SimpleNamespace(PrintArea="", Orientation=1, PaperSize=9, Zoom=False, FitToPagesWide=1,
-                                         FitToPagesTall=1, CenterFooter="&F &A", LeftHeader="")  # fmt: skip
+                                         FitToPagesTall=1, CenterFooter="&F &A", LeftHeader="",
+                                         BlackAndWhite=False)  # fmt: skip
         self.printed = 0
         self.api = self
 
@@ -169,6 +202,12 @@ def _card():
     card.merged = [(1, 2, 2), (2, 2, 2), (6, 2, 2), (8, 2, 2)]
     card.cells.update({(6, 2): "Site", (6, 3): "Site"})  # a leftover value under the "Site" box (C6)
     card.PageSetup.PrintArea = "'Time Card (External)'!$B$1:$I$12"  # with the sheet's name
+    # "Checked By" the company stopped using: white text with a white dotted line above it; and a
+    # white heading on a dark fill (seen: kept)
+    card.cells.update({(12, 8): "Checked By", (9, 7): "Total"})
+    card.fonts.update({(12, 8): 16777215, (9, 7): 16777215})
+    card.fills[(9, 7)] = 0x404040
+    card.borders[(12, 8, 8)] = (16777215, -4118)
 
     def calc():
         name = card.cells.get((8, 4))
@@ -213,3 +252,18 @@ def test_a_copy_that_differs_is_stopped():
             wb.card_copy_fill(copy, "D8", "INR-02", "12345")
     finally:
         Rng._put = real
+
+
+def test_text_no_one_sees_stays_unseen_in_black_and_white():
+    wb, card, app = _card()
+    card.PageSetup.BlackAndWhite = True
+    copy = wb.card_copy_open(card.Name)
+    assert "H12" in copy.blank and "G9" not in copy.blank  # white on a dark fill is seen
+    wb.card_copy_fill(copy, "D8", "INR-02", "12345")  # the check passes
+    assert copy.dst.cells.get((12, 8)) is None and copy.dst.cells[(9, 7)] == "Total"
+    assert copy.dst.borders[(12, 8, 8)][1] == -4142  # the white dotted line: gone
+    # in colour the white line stays (unseen anyway); the white text is still left out
+    wb2, card2, _ = _card()
+    copy2 = wb2.card_copy_open(card2.Name)
+    assert card2.borders[(12, 8, 8)][1] == -4118 and copy2.dst.borders[(12, 8, 8)][1] == -4118
+    assert "H12" in copy2.blank

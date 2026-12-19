@@ -42,7 +42,7 @@ from app.excel.grid import (
     master_from_grid,
     master_max_col,
 )
-from app.excel.refs import index_to_col
+from app.excel.refs import col_to_index, index_to_col
 
 T = TypeVar("T")
 log = logging.getLogger("labour.excel")
@@ -310,6 +310,20 @@ def connect_named(name: str, path: Path | None, config: Config) -> XlwingsWorkbo
 _XL_ERRORS = {-2146826281: "#DIV/0!", -2146826246: "#N/A", -2146826259: "#NAME?", -2146826288: "#NULL!",
               -2146826252: "#NUM!", -2146826265: "#REF!", -2146826273: "#VALUE!"}  # fmt: skip
 
+
+
+def _whiteish(color: Any) -> bool:
+    """An Excel colour (BGR number) that is white or nearly: each part 240 or more."""
+    try:
+        n = int(color)
+    except (TypeError, ValueError):
+        return False
+    return n >= 0 and all((n >> s) & 255 >= 240 for s in (0, 8, 16))
+
+
+def _a1_rc(cell: str) -> tuple[int, int]:
+    m = re.match(r"([A-Z]+)(\d+)", cell)
+    return int(m.group(2)), col_to_index(m.group(1))
 
 
 def _copy_value(v: Any) -> Any:
@@ -758,8 +772,11 @@ class XlwingsWorkbook:
                     app.api.PrintCommunication = True
                 except Exception:
                     pass
+            blank = self._invisible_text(src, area) - {epf_cell}
+            if bool(ps.BlackAndWhite):  # Excel prints white lines black too: not on the copy
+                self._clear_white_borders(dst, area)
             return CardCopy(sheet=sheet, area=area, epf_cell=epf_cell, book=nb, dst=dst,
-                            hidden=self._under_merges(dst, area))  # fmt: skip
+                            hidden=self._under_merges(dst, area), blank=blank)  # fmt: skip
 
         return self._com(build, timeout=max(self.busy_timeout, 60.0), transient=False)
 
@@ -780,6 +797,12 @@ class XlwingsWorkbook:
         raw = self._com(lambda: src.api.Range(copy.area).Value2)
         rows = raw if isinstance(raw, tuple) else ((raw,),)
         vals = tuple(tuple(_copy_value(v) for v in row) for row in rows)
+        if copy.blank:  # text no one can see: left empty (black and white would print it black)
+            top, left = _a1_rc(copy.area.split(":")[0])
+            vals = tuple(
+                tuple(None if f"{index_to_col(left + j)}{top + i}" in copy.blank else v for j, v in enumerate(row))
+                for i, row in enumerate(vals)
+            )
         try:
             self._com(lambda: setattr(copy.dst.api.Range(copy.area), "Value2", vals))
         except WorkbookError as exc:
@@ -800,7 +823,7 @@ class XlwingsWorkbook:
             )
         back = self._com(lambda: copy.dst.api.Range(copy.area).Value2)
         back_rows = back if isinstance(back, tuple) else ((back,),)
-        diff = card_mismatch(rows, back_rows, copy.area, copy.hidden | {copy.epf_cell})
+        diff = card_mismatch(rows, back_rows, copy.area, copy.hidden | copy.blank | {copy.epf_cell})
         if diff:
             where, card_v, copy_v = diff
             raise CardCheckError(
@@ -808,6 +831,62 @@ class XlwingsWorkbook:
                 f"{copy_v!r}, Excel's card has {card_v!r}. Choose \"Excel's card\" for this one, or "
                 "press Continue to try again."
             )
+
+    @staticmethod
+    def _invisible_text(src: Any, area: str) -> set[str]:
+        """Cells of the card whose text cannot be seen: white (or nearly), or the colour of the
+        cell's own fill. A row in one font colour is looked at in one call."""
+        top, left = _a1_rc(area.split(":")[0])
+        rng = src.api.Range(area)
+        rows, cols = int(rng.Rows.Count), int(rng.Columns.Count)
+        out: set[str] = set()
+
+        def unseen(cell: Any) -> bool:
+            color = cell.Font.Color
+            if color is None:  # mixed colours in one cell: shown
+                return False
+            inner = cell.Interior
+            filled = int(inner.Pattern) != -4142
+            if _whiteish(color):  # white text: unseen on white paper, seen on a dark fill
+                return not filled or _whiteish(inner.Color)
+            return filled and inner.Color == color  # text the colour of its fill
+
+        for r in range(top, top + rows):
+            line = src.api.Range(f"{index_to_col(left)}{r}:{index_to_col(left + cols - 1)}{r}")
+            color = line.Font.Color
+            if color is not None and not _whiteish(color) and line.Interior.Color != color:
+                continue  # one visible colour across the row
+            for c in range(left, left + cols):
+                cell = src.api.Cells(r, c)
+                if unseen(cell):
+                    out.add(f"{index_to_col(c)}{r}")
+        return out
+
+    @staticmethod
+    def _clear_white_borders(dst: Any, area: str) -> None:
+        """Black and white prints every line black, white ones too: the copy has no white lines
+        (left, top, bottom, right and the lines inside)."""
+        top, left = _a1_rc(area.split(":")[0])
+        rng = dst.api.Range(area)
+        rows, cols = int(rng.Rows.Count), int(rng.Columns.Count)
+
+        def clear(target: Any, edges: tuple[int, ...]) -> bool:
+            """True: done; False: mixed colours, look closer."""
+            mixed = False
+            for e in edges:
+                b = target.Borders(e)
+                color = b.Color
+                if color is None:
+                    mixed = True
+                elif _whiteish(color) and b.LineStyle != -4142:
+                    b.LineStyle = -4142  # no line
+            return not mixed
+
+        for r in range(top, top + rows):
+            line = dst.api.Range(f"{index_to_col(left)}{r}:{index_to_col(left + cols - 1)}{r}")
+            if not clear(line, (7, 8, 9, 10, 11)):  # left, top, bottom, right, inside
+                for c in range(left, left + cols):
+                    clear(dst.api.Cells(r, c), (7, 8, 9, 10))
 
     @staticmethod
     def _under_merges(dst: Any, area: str) -> set[str]:

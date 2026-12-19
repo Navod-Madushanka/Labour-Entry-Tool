@@ -1,5 +1,17 @@
 # Changelog
 
+## Time cards: text made white stays unseen in black and white (19 Dec 2026)
+
+- **Fixed:** parts of the card a company no longer uses and hides by making the text white (the
+  "Checked By … Accounts Assistant" box) printed black when **Black and white** was ticked: Excel's
+  black-and-white printing turns every coloured text black, white too. The tool's copy now leaves
+  text no one can see empty (white text with no fill or a white fill, or text the colour of its
+  own fill), so it prints in neither colour nor black and white. White text on a dark fill is seen
+  and is kept. In black and white the copy also has no white lines (a white dotted line above
+  "Checked By" would print black).
+- Excel's card (the other choice in the preview) prints as Excel does: in black and white the
+  white text shows there.
+
 ## Time cards: workers picked by the filters go in the list in order (19 Dec 2026)
 
 - **Put in the list** and **Add to the list** now put the picked workers in calling name order:
