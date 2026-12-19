@@ -81,6 +81,7 @@ class FakeWorkbook:
         self.page_setups: dict = {}
         self.copies_open: list[str] = []  # the tool's card copies open now (sheet)
         self.copy_prints: list[tuple] = []  # (sheet, calling name, EPF written or None)
+        self.copy_faults: set[str] = set()  # practice: calling names whose copy fails the check
         self.batches: list[list[RangeWrite]] = []
         self.saves = 0
         self.copies: list[Path] = []
@@ -186,6 +187,11 @@ class FakeWorkbook:
         return CardCopy(sheet=sheet, area="A1:K45", epf_cell="D1")
 
     def card_copy_fill(self, copy, cell: str, calling_name: str, epf) -> None:
+        from app.cardcopy import CardCheckError
+
+        if calling_name in self.copy_faults:  # practice: a copy that does not match the card
+            raise CardCheckError(f"Check failed, {calling_name} not printed: E10 on the tool's copy is '8', "
+                                 "Excel's card has '7'.")  # fmt: skip
         copy.filled = {"name": calling_name, "epf": epf}
 
     def card_copy_print(self, copy, copies: int = 1) -> None:

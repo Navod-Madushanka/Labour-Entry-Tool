@@ -11,6 +11,8 @@ is closed without saving when the run or the preview ends.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,3 +25,65 @@ class CardCopy:
     book: Any = None  # the hidden workbook (Excel), or the practice stand-in's record
     dst: Any = None  # its sheet
     filled: dict = field(default_factory=dict)  # practice: what was written last
+
+
+from app.excel.adapter import WorkbookError  # noqa: E402
+
+
+class CardCheckError(WorkbookError):
+    """The tool's copy differs from Excel's card: the card is not printed (see app/excel)."""
+
+
+def _cell_at(area: str, r: int, c: int) -> str:
+    from app.excel.refs import col_to_index, index_to_col
+
+    m = re.match(r"([A-Z]+)(\d+)", area)
+    return f"{index_to_col(col_to_index(m.group(1)) + c)}{int(m.group(2)) + r}"
+
+
+def _shown(v: Any) -> str:
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return "" if v is None else str(v)
+
+
+def card_mismatch(card: Sequence, copy: Sequence, area: str, skip: str | None = None):
+    """The first cell where the copy (read back) differs from Excel's card (both as Value2), as
+    (cell, card's value, copy's value); None: the same everywhere. ``skip``: the EPF box."""
+    if len(card) != len(copy):
+        return area, f"{len(card)} rows", f"{len(copy)} rows"
+    for r, (a_row, b_row) in enumerate(zip(card, copy)):
+        for c in range(max(len(a_row), len(b_row))):
+            a = a_row[c] if c < len(a_row) else None
+            b = b_row[c] if c < len(b_row) else None
+            if a == "":
+                a = None
+            if a == b or _same_on_paper(a, b):
+                continue
+            cell = _cell_at(area, r, c)
+            if cell != skip:
+                return cell, _shown(a), _shown(b)
+    return None
+
+
+def _same_on_paper(a: Any, b: Any) -> bool:
+    if type(a) is int and type(b) is int:  # an Excel error both (#N/A, #SPILL!: codes)
+        return True
+    # a number on the card, text on the copy (a text-formatted cell): printed the same. Not the
+    # other way: text on the card that became a number on the copy (197502400844 -> 1.98E+11)
+    return type(a) is float and isinstance(b, str) and _shown(a) == b.strip()
+
+
+def shows_name(value: Any, calling_name: str) -> bool:
+    """The card's calling name cell holds this worker (7000.0 is "7000")."""
+    return _shown(value).strip().casefold() == calling_name.strip().casefold()
+
+
+def header_text(text: str, book_name: str, folder: str) -> str:
+    """A header/footer of the card for the copy: the file name (&F) and folder (&Z) codes would
+    print the copy's own ("Book2"), so they become the workbook's, as text (& doubled)."""
+    if not text:
+        return text
+    esc = lambda s: s.replace("&", "&&")  # noqa: E731
+    text = re.sub(r"(?<!&)&\[?F(ile)?\]?", lambda m: esc(book_name), text, flags=re.I)
+    return re.sub(r"(?<!&)&\[?Z(Path)?\]?", lambda m: esc(folder.rstrip("\\/") + "\\"), text, flags=re.I)

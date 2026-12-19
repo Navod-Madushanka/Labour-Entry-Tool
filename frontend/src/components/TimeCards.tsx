@@ -408,6 +408,7 @@ export function TimeCards({ master, month, user }: Props) {
               <>
                 ✓ {job.practice ? "Practice run done" : "Printed"}: {job.done}{" "}
                 time card{job.done === 1 ? "" : "s"}.
+                {job.tool_copy && <span className="muted"> Each one checked against Excel's card before printing.</span>}
               </>
             )}
           </div>

@@ -373,3 +373,37 @@ def test_copy_values_keep_text_as_text():
     assert _copy_value("0123") == "'0123" and _copy_value("Dec-26") == "'Dec-26"
     assert _copy_value("") is None and _copy_value(7.5) == 7.5 and _copy_value(None) is None
     assert _copy_value(-2146826246) == "#N/A"
+
+
+def test_card_check():
+    from app.cardcopy import card_mismatch, header_text, shows_name
+
+    card = ((None, "EPF No.", None, None), (None, "NIC No.", None, "197502400844"), (7.0, 19.0, -2146826246, 1.5))
+    same = ((None, "EPF No.", None, "E-77"), (None, "NIC No.", None, "197502400844"), (7.0, 19.0, -2146826246, 1.5))
+    assert card_mismatch(card, same, "B1:E3", skip="E1") is None  # the EPF box aside
+    assert card_mismatch(card, same, "B1:E3") == ("E1", "", "E-77")
+    as_number = ((None, "EPF No.", None, None), (None, "NIC No.", None, 197502400844.0), card[2])
+    assert card_mismatch(card, as_number, "B1:E3") == ("E2", "197502400844", "197502400844")
+    wrong = (card[0], card[1], (7.0, 21.0, -2146826246, 1.5))
+    assert card_mismatch(card, wrong, "B1:E3") == ("C3", "19", "21")
+    text_copy = (card[0], card[1], (7.0, "19", -2146826246, 1.5))  # a text-formatted cell: same on paper
+    assert card_mismatch(card, text_copy, "B1:E3") is None
+    assert shows_name(7000.0, "7000") and shows_name("inr-02", "INR-02") and not shows_name(None, "INR-02")
+    assert header_text("&L&F &A&RPage &P", "Labour Nov.xlsb", "C:\\Work") == "&LLabour Nov.xlsb &A&RPage &P"
+    assert header_text("&Z&F", "A&B.xlsb", "C:\\W") == "C:\\W\\A&&B.xlsb"
+
+
+def test_a_card_failing_the_check_is_not_printed(small_snapshot, tmp_path):
+    app = practice_app(small_snapshot, tmp_path)
+    with TestClient(app) as c:
+        fake = app.state.service.workbook
+        fake.copy_faults = {"INC-02"}
+        body = {"sheet": "Time Card (External)", "cell": "E8", "names": ["INB-01", "INC-02", "INH-03"], "user": "Clerk"}
+        c.post("/api/timecards/print", json=body)
+        job = wait_done(c)
+        assert job["printed"] == ["INB-01"] and job["left"] == ["INC-02", "INH-03"]
+        assert "Check failed, INC-02 not printed" in job["error"] and fake.copies_open == []
+        fake.copy_faults = set()  # Continue: from INC-02
+        c.post("/api/timecards/resume")
+        job = wait_done(c)
+        assert job["error"] is None and job["printed"] == ["INB-01", "INC-02", "INH-03"]

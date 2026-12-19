@@ -656,7 +656,7 @@ class XlwingsWorkbook:
         """A hidden workbook of the tool's own, with the card's look: its formats (merged cells,
         borders, fonts), column widths, row heights, pictures and page setup. Excel refusing to
         copy from the protected card: said, and the card prints as before."""
-        from app.cardcopy import CardCopy
+        from app.cardcopy import CardCopy, header_text
 
         src = self._sheet(sheet)
         values, _ = self.card_block(sheet)
@@ -677,6 +677,10 @@ class XlwingsWorkbook:
             except Exception:
                 pass
             dst = nb.sheets[0]
+            try:
+                dst.api.Name = sheet  # a header's sheet name code (&A) prints the card's name
+            except Exception:
+                pass
             if str(dst.api.Parent.Name) != str(nb.api.Name) or str(nb.api.Name) == str(self.book.api.Name):
                 self._close_own_copy(nb)
                 raise WorkbookError("The tool's copy did not open as a workbook of its own. Choose \"Excel's card\".")
@@ -700,6 +704,8 @@ class XlwingsWorkbook:
                 if epf_style:  # an EPF box that never held anything: dressed like the NIC No. value
                     dst.api.Range(epf_style).MergeArea.Copy(dst.api.Range(epf_cell))
                     dst.api.Range(epf_cell).MergeArea.Cells(1, 1).Font.ColorIndex = 1  # black, not hidden
+                # the box's own cell (top left when merged): the check leaves it out
+                epf_cell = str(dst.api.Range(epf_cell).MergeArea.Cells(1, 1).Address).replace("$", "")
             d = dst.api.PageSetup
             try:
                 app.api.PrintCommunication = False
@@ -708,11 +714,36 @@ class XlwingsWorkbook:
             try:
                 for prop in ("Orientation", "PaperSize", "LeftMargin", "RightMargin", "TopMargin",
                              "BottomMargin", "HeaderMargin", "FooterMargin", "CenterHorizontally",
-                             "CenterVertically", "BlackAndWhite", "PrintGridlines"):  # fmt: skip
+                             "CenterVertically", "BlackAndWhite", "PrintGridlines", "PrintHeadings",
+                             "Order", "FirstPageNumber", "PrintTitleRows", "PrintTitleColumns",
+                             "DifferentFirstPageHeaderFooter", "OddAndEvenPagesHeaderFooter",
+                             "ScaleWithDocHeaderFooter", "AlignMarginsHeaderFooter"):  # fmt: skip
                     try:
                         setattr(d, prop, getattr(ps, prop))
                     except Exception:
                         pass
+                # headers and footers, as Excel prints them on the card (file name and folder: the
+                # workbook's, not the copy's); their pictures (a logo) too
+                parts = ("LeftHeader", "CenterHeader", "RightHeader", "LeftFooter", "CenterFooter", "RightFooter")
+                book_name, folder = str(self.book.api.Name), str(self.book.api.Path or "")
+                for part in parts:
+                    try:
+                        setattr(d, part, header_text(str(getattr(ps, part) or ""), book_name, folder))
+                    except Exception:
+                        pass
+                    try:
+                        pic = getattr(ps, part + "Picture")
+                        if str(pic.Filename or ""):
+                            getattr(d, part + "Picture").Filename = pic.Filename
+                    except Exception:
+                        pass
+                for which in ("FirstPage", "EvenPage"):  # the first page's / even pages' own, if set
+                    for part in parts:
+                        try:
+                            text = str(getattr(getattr(ps, which), part).Text or "")
+                            getattr(getattr(d, which), part).Text = header_text(text, book_name, folder)
+                        except Exception:
+                            pass
                 zoom = ps.Zoom
                 if isinstance(zoom, (int, float)) and not isinstance(zoom, bool) and zoom:
                     d.Zoom = zoom
@@ -731,7 +762,11 @@ class XlwingsWorkbook:
         return self._com(build, timeout=max(self.busy_timeout, 60.0), transient=False)
 
     def card_copy_fill(self, copy, cell: str, calling_name: str, epf) -> None:
-        """This worker's card: Excel fills the card, its values go into the copy, then the EPF."""
+        """This worker's card: Excel fills the card, its values go into the copy, then the EPF.
+        Then the check: the card shows this worker, and the copy read back holds what Excel's card
+        holds in every cell (the EPF box aside); else CardCheckError and the card is not printed."""
+        from app.cardcopy import CardCheckError, card_mismatch, shows_name
+
         src = self._sheet(copy.sheet)
         try:
             self._com(lambda: setattr(src.range(cell), "value", calling_name))
@@ -755,6 +790,22 @@ class XlwingsWorkbook:
                 c.Value2 = epf or None
 
             self._com(put)
+        shown = self._com(lambda: src.api.Range(cell).Value2)
+        if not shows_name(shown, calling_name):
+            raise CardCheckError(
+                f"Check failed, {calling_name} not printed: Excel's card shows {shown!r} in {cell}, "
+                "not this calling name. Press Continue to try again."
+            )
+        back = self._com(lambda: copy.dst.api.Range(copy.area).Value2)
+        back_rows = back if isinstance(back, tuple) else ((back,),)
+        diff = card_mismatch(rows, back_rows, copy.area, copy.epf_cell)
+        if diff:
+            where, card_v, copy_v = diff
+            raise CardCheckError(
+                f"Check failed, {calling_name} not printed: {where} on the tool's copy is "
+                f"{copy_v!r}, Excel's card has {card_v!r}. Choose \"Excel's card\" for this one, or "
+                "press Continue to try again."
+            )
 
     @staticmethod
     def _epf_cell(src: Any, values) -> tuple[str | None, str | None]:

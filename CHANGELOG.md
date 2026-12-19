@@ -1,5 +1,18 @@
 # Changelog
 
+## Time cards: every card checked before it prints; headers and footers copied (19 Dec 2026)
+
+- **A check on every card** of the tool's copy: after Excel fills the card and the tool fills its
+  copy, the tool reads the copy back and compares every cell with Excel's card (the EPF box
+  aside), and checks that the card shows that worker's calling name. If anything differs, that
+  card is **not printed**: the run stops at that worker, says which cell differs and what each
+  side has, and Continue goes on from there. A finished run says "Each one checked against
+  Excel's card before printing."
+- **Headers and footers** of the card's page setup are copied too (left, centre, right; first page
+  and even pages when set; header pictures such as a logo), with the print titles and page
+  order. File name and folder codes print the workbook's name, not the copy's; the copy's sheet
+  has the card's name.
+
 ## Time cards: the NIC No. prints in full on the tool's copy (19 Dec 2026)
 
 - **Fixed:** on the tool's copy of the card a NIC No. like 197502400844 showed as 1.98E+11: Excel
