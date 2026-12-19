@@ -40,6 +40,11 @@ class Rng:
         self.sh.formats[(self.r1, self.c1)] = v
 
     @property
+    def MergeCells(self):  # noqa: N802 (False: no merged cell in the range)
+        hit = any(r1 <= self.r2 and r1 >= self.r1 and c <= self.c2 and c + n - 1 >= self.c1 for r1, c, n in self.sh.merged)
+        return None if hit else False
+
+    @property
     def MergeArea(self):  # noqa: N802
         for r, c, n in self.sh.merged:
             if r == self.r1 and c <= self.c1 < c + n:
@@ -53,6 +58,9 @@ class Rng:
         return self.sh.cells.get((r, c))
 
     def _put(self, r, c, v):
+        if any(r == mr and mc < c < mc + n for mr, mc, n in self.sh.merged):
+            self.sh.cells.pop((r, c), None)  # under a merged box: Excel keeps only the first cell's
+            return
         if self.sh.protected and (r, c) != self.sh.unlocked:
             raise RuntimeError("The cell or chart you're trying to change is on a protected sheet.")
         if isinstance(v, str) and v.startswith("'"):
@@ -158,7 +166,8 @@ def _card():
     card = Sheet("Time Card (External)", book.api, protected=True, unlocked=(8, 4))
     card.cells.update({(1, 2): "EPF No.", (2, 2): "NIC No.", (8, 2): "Calling Name", (10, 2): 1.0})
     card.formulas = {(2, 4), (10, 3), (1, 7)}
-    card.merged = [(1, 2, 2), (2, 2, 2), (8, 2, 2)]
+    card.merged = [(1, 2, 2), (2, 2, 2), (6, 2, 2), (8, 2, 2)]
+    card.cells.update({(6, 2): "Site", (6, 3): "Site"})  # a leftover value under the "Site" box (C6)
     card.PageSetup.PrintArea = "'Time Card (External)'!$B$1:$I$12"  # with the sheet's name
 
     def calc():
@@ -178,6 +187,7 @@ def test_copy_open_fill_check_print_close():
     copy = wb.card_copy_open(card.Name)
     assert copy.area == "B1:I12" and copy.epf_cell == "D1"  # not the card itself; the box in front of EPF No.
     dst = copy.dst
+    assert {"C1", "C2", "C6", "C8"} <= copy.hidden
     assert dst is not card and dst.Name == card.Name
     assert dst.PageSetup.CenterFooter == "Labour Nov.xlsb &A"  # the workbook's name, not Book2
     wb.card_copy_fill(copy, "D8", "INR-02", "12345")

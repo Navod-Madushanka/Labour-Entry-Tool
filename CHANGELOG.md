@@ -1,5 +1,13 @@
 # Changelog
 
+## Time cards: the card check leaves out cells hidden under merged boxes (19 Dec 2026)
+
+- **Fixed:** "Check failed … C6 on the tool's copy is '', Excel's card has 'Site'". C6 is hidden
+  under the merged "Site" box (B6:C6) and still holds an old value in Excel; Excel keeps only a
+  merged box's first cell on the copy, and the hidden cell is never printed. The check now finds
+  the hidden cells under merged boxes once per run and leaves them out; every cell that prints is
+  still compared.
+
 ## Time cards: fixed "cannot access local variable 'epf_cell'" (19 Dec 2026)
 
 - **Fixed:** the preview and printing of the tool's copy failed with Excel error "cannot access

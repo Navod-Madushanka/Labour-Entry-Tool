@@ -758,7 +758,8 @@ class XlwingsWorkbook:
                     app.api.PrintCommunication = True
                 except Exception:
                     pass
-            return CardCopy(sheet=sheet, area=area, epf_cell=epf_cell, book=nb, dst=dst)
+            return CardCopy(sheet=sheet, area=area, epf_cell=epf_cell, book=nb, dst=dst,
+                            hidden=self._under_merges(dst, area))  # fmt: skip
 
         return self._com(build, timeout=max(self.busy_timeout, 60.0), transient=False)
 
@@ -799,7 +800,7 @@ class XlwingsWorkbook:
             )
         back = self._com(lambda: copy.dst.api.Range(copy.area).Value2)
         back_rows = back if isinstance(back, tuple) else ((back,),)
-        diff = card_mismatch(rows, back_rows, copy.area, copy.epf_cell)
+        diff = card_mismatch(rows, back_rows, copy.area, copy.hidden | {copy.epf_cell})
         if diff:
             where, card_v, copy_v = diff
             raise CardCheckError(
@@ -807,6 +808,31 @@ class XlwingsWorkbook:
                 f"{copy_v!r}, Excel's card has {card_v!r}. Choose \"Excel's card\" for this one, or "
                 "press Continue to try again."
             )
+
+    @staticmethod
+    def _under_merges(dst: Any, area: str) -> set[str]:
+        """The cells of the copy hidden under a merged box (all but its first cell). Rows without
+        a merged cell are passed over in one call each."""
+        rng = dst.api.Range(area)
+        top, left = int(rng.Row), int(rng.Column)
+        rows, cols = int(rng.Rows.Count), int(rng.Columns.Count)
+        out: set[str] = set()
+        for r in range(top, top + rows):
+            line = dst.api.Range(f"{index_to_col(left)}{r}:{index_to_col(left + cols - 1)}{r}")
+            if line.MergeCells is False:
+                continue
+            c = left
+            while c < left + cols:
+                m = dst.api.Cells(r, c).MergeArea
+                mr, mc = int(m.Row), int(m.Column)
+                nr, nc = int(m.Rows.Count), int(m.Columns.Count)
+                if nr > 1 or nc > 1:
+                    for rr in range(mr, mr + nr):
+                        for cc in range(mc, mc + nc):
+                            if (rr, cc) != (mr, mc):
+                                out.add(f"{index_to_col(cc)}{rr}")
+                c = max(c + 1, mc + nc)
+        return out
 
     @staticmethod
     def _epf_cell(src: Any, values) -> tuple[str | None, str | None]:

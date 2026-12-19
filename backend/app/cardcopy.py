@@ -25,6 +25,9 @@ class CardCopy:
     book: Any = None  # the hidden workbook (Excel), or the practice stand-in's record
     dst: Any = None  # its sheet
     filled: dict = field(default_factory=dict)  # practice: what was written last
+    # cells hidden under a merged box (not its first cell): never printed, and Excel keeps only the
+    # first cell's value on the copy, so the check leaves them out (C6 under "Site" B6:C6)
+    hidden: set = field(default_factory=set)
 
 
 from app.excel.adapter import WorkbookError  # noqa: E402
@@ -47,9 +50,11 @@ def _shown(v: Any) -> str:
     return "" if v is None else str(v)
 
 
-def card_mismatch(card: Sequence, copy: Sequence, area: str, skip: str | None = None):
+def card_mismatch(card: Sequence, copy: Sequence, area: str, skip=None):
     """The first cell where the copy (read back) differs from Excel's card (both as Value2), as
-    (cell, card's value, copy's value); None: the same everywhere. ``skip``: the EPF box."""
+    (cell, card's value, copy's value); None: the same everywhere. ``skip``: the EPF box, or a set
+    of cells (with the cells hidden under merged boxes)."""
+    skip = {skip} if isinstance(skip, str) else set(skip or ())
     if len(card) != len(copy):
         return area, f"{len(card)} rows", f"{len(copy)} rows"
     for r, (a_row, b_row) in enumerate(zip(card, copy)):
@@ -61,7 +66,7 @@ def card_mismatch(card: Sequence, copy: Sequence, area: str, skip: str | None = 
             if a == b or _same_on_paper(a, b):
                 continue
             cell = _cell_at(area, r, c)
-            if cell != skip:
+            if cell not in skip:
                 return cell, _shown(a), _shown(b)
     return None
 
