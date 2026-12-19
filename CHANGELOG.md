@@ -1,5 +1,20 @@
 # Changelog
 
+## Time cards: pick the workers by trade and days worked (19 Dec 2026)
+
+- Under "Workers to print", a picker:
+  - **Trade**: a chip for each trade group in Labour Detail with its number of workers
+    ("Barbender (60)"); tick one or several, or "All trades";
+  - **Who**: "Worked at least [N] days this month" (type the number) or "Everyone in Labour Detail";
+  - the number of workers it gives, with the first names, then **Put in the list** (replaces it) or
+    **Add to the list** (adds to what is there, never twice). They go in Labour Detail's order.
+- It takes the place of the "Everyone who worked this month" and "Everyone in Labour Detail"
+  buttons (All trades + worked at least 1 day, and All trades + everyone, do the same).
+  "Load from Excel file…" and "Clear" are as before.
+- Days worked count the day sheets with an entry for that calling name (as read in the tool).
+- Test: `e2e/timecards-picker.cjs` (counts against the day sheets and Labour Detail, put and add,
+  no doubles).
+
 ## Time cards: the EPF fixing taken out (19 Dec 2026)
 
 As asked ("they do not work properly, I have a better plan later"): everything that checked or

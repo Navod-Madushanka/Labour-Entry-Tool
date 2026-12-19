@@ -125,16 +125,14 @@ export function TimeCards({ master, month, user }: Props) {
     [text, master.workers],
   );
   const chosen = sheets?.find((s) => s.sheet === sheet);
-  const worked = useMemo(() => {
-    const seen = new Set(
-      Object.values(month).flatMap((d) =>
-        d.entries.map((v) => v.entry.calling_name),
-      ),
-    );
-    return master.workers
-      .filter((w) => seen.has(w.calling_name))
-      .map((w) => w.calling_name);
-  }, [month, master.workers]);
+  // days each calling name has an entry this month (the day sheets read so far)
+  const daysWorked = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const d of Object.values(month))
+      for (const name of new Set(d.entries.map((v) => v.entry.calling_name)))
+        if (name) n.set(name, (n.get(name) ?? 0) + 1);
+    return n;
+  }, [month]);
 
   const print = async () => {
     if (!names.length || !sheet || !cell) return;
@@ -294,6 +292,20 @@ export function TimeCards({ master, month, user }: Props) {
             Loaded {loaded}. They print in this order.
           </small>
         )}
+        <CardPicker
+          workers={master.workers}
+          days={daysWorked}
+          disabled={running}
+          onPick={(picked, add) => {
+            setLoaded(null);
+            setText((t) => {
+              if (!add) return picked.join(", ");
+              const have = new Set(parseCardList(t, master.workers).names);
+              const more = picked.filter((n) => !have.has(n));
+              return [t.trim().replace(/[,\s]+$/, ""), more.join(", ")].filter(Boolean).join(", ");
+            });
+          }}
+        />
         <div className="row tc-quick">
           <button
             className="small"
@@ -302,22 +314,6 @@ export function TimeCards({ master, month, user }: Props) {
             title="An Excel (.xlsx) or .csv file with the calling names, one per row"
           >
             Load from Excel file…
-          </button>
-          <button
-            className="small"
-            disabled={running}
-            onClick={() => setText(worked.join(", "))}
-          >
-            Everyone who worked this month ({worked.length})
-          </button>
-          <button
-            className="small"
-            disabled={running}
-            onClick={() =>
-              setText(master.workers.map((w) => w.calling_name).join(", "))
-            }
-          >
-            Everyone in Labour Detail ({master.workers.length})
           </button>
           {text && (
             <button
@@ -484,4 +480,85 @@ export function TimeCards({ master, month, user }: Props) {
 /** The card after the last printed one (while paused the job has no "left" list yet). */
 function nextName(job: PrintJob, names: string[]): string {
   return names[job.done] ?? "";
+}
+
+const NO_TRADE = "(no trade)";
+
+/** Pick the workers to print: by trade group (Labour Detail), and either those who worked at least
+ * N days this month or everyone of those trades; then put them in the list or add them to it. */
+function CardPicker({ workers, days, disabled, onPick }: {
+  workers: Worker[];
+  days: Map<string, number>;
+  disabled: boolean;
+  onPick: (names: string[], add: boolean) => void;
+}) {
+  const [trades, setTrades] = useState<Set<string>>(new Set()); // none: every trade
+  const [who, setWho] = useState<"worked" | "all">("worked");
+  const [minDays, setMinDays] = useState("1");
+  const tradeOf = (w: Worker) => String(w.trade_group ?? "").trim() || NO_TRADE;
+  const counts = useMemo(() => {
+    const c = new Map<string, number>();
+    for (const w of workers) c.set(tradeOf(w), (c.get(tradeOf(w)) ?? 0) + 1);
+    return [...c].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [workers]);
+  const min = Math.max(1, Math.floor(Number(minDays) || 1));
+  const picked = workers
+    .filter((w) => !trades.size || trades.has(tradeOf(w)))
+    .filter((w) => who === "all" || (days.get(w.calling_name) ?? 0) >= min)
+    .map((w) => w.calling_name);
+  const toggle = (t: string) =>
+    setTrades((s) => {
+      const n = new Set(s);
+      if (n.has(t)) n.delete(t);
+      else n.add(t);
+      return n;
+    });
+  const what = trades.size ? [...trades].join(", ") : "all trades";
+  return (
+    <div className="tc-picker" role="group" aria-label="Pick workers to print">
+      <div className="tc-trades">
+        <span className="small muted">Trade:</span>
+        <button className={`chip${trades.size ? "" : " on"}`} aria-pressed={!trades.size} disabled={disabled} onClick={() => setTrades(new Set())}>
+          All trades ({workers.length})
+        </button>
+        {counts.map(([t, n]) => (
+          <button key={t} className={`chip${trades.has(t) ? " on" : ""}`} aria-pressed={trades.has(t)} disabled={disabled} onClick={() => toggle(t)}>
+            {t} ({n})
+          </button>
+        ))}
+      </div>
+      <div className="tc-who small">
+        <label className="check">
+          <input type="radio" name="tc-who" checked={who === "worked"} disabled={disabled} onChange={() => setWho("worked")} /> Worked at least
+        </label>
+        <input
+          className="tc-days"
+          type="number"
+          min={1}
+          max={31}
+          aria-label="Days worked this month, at least"
+          value={minDays}
+          disabled={disabled || who !== "worked"}
+          onChange={(e) => setMinDays(e.target.value)}
+        />
+        <span>day{min === 1 ? "" : "s"} this month</span>
+        <label className="check">
+          <input type="radio" name="tc-who" checked={who === "all"} disabled={disabled} onChange={() => setWho("all")} /> Everyone in Labour Detail
+        </label>
+      </div>
+      <div className="tc-pick-row">
+        <span className="small" role="status">
+          <b>{picked.length}</b> worker{picked.length === 1 ? "" : "s"} · {what}
+          {who === "worked" ? `, ${min}+ day${min === 1 ? "" : "s"}` : ", everyone"}
+          {picked.length > 0 && <span className="muted"> · {picked.slice(0, 8).join(", ")}{picked.length > 8 ? " …" : ""}</span>}
+        </span>
+        <button className="small primary" disabled={disabled || !picked.length} onClick={() => onPick(picked, false)}>
+          Put in the list
+        </button>
+        <button className="small" disabled={disabled || !picked.length} onClick={() => onPick(picked, true)}>
+          Add to the list
+        </button>
+      </div>
+    </div>
+  );
 }
