@@ -364,3 +364,12 @@ def test_epf_cell_found_from_the_cells_not_what_they_show():
     inn = _Sheet({(1, 2): "EPF No.", (2, 2): "NIC No."}, formulas={(1, 7), (2, 4)}, merged=[(1, 2, 2), (2, 2, 2)])
     assert XlwingsWorkbook._epf_cell(inn, block) == ("D1", "D2")
     assert XlwingsWorkbook._epf_cell(inn, [["Name"]]) == (None, None)
+
+
+def test_copy_values_keep_text_as_text():
+    from app.excel.xlwings_adapter import _copy_value
+
+    assert _copy_value("197502400844") == "'197502400844"  # not 1.98E+11
+    assert _copy_value("0123") == "'0123" and _copy_value("Dec-26") == "'Dec-26"
+    assert _copy_value("") is None and _copy_value(7.5) == 7.5 and _copy_value(None) is None
+    assert _copy_value(-2146826246) == "#N/A"

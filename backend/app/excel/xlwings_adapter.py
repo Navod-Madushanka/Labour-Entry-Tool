@@ -311,6 +311,18 @@ _XL_ERRORS = {-2146826281: "#DIV/0!", -2146826246: "#N/A", -2146826259: "#NAME?"
               -2146826252: "#NUM!", -2146826265: "#REF!", -2146826273: "#VALUE!"}  # fmt: skip
 
 
+
+def _copy_value(v: Any) -> Any:
+    """A card value as the tool's copy gets it. Text stays text: Excel's ' prefix (not shown, not
+    printed) stops it turning "197502400844" into 1.98E+11, "0123" into 123 or "1/2" into a date.
+    An error cell comes as its code and is written as its text (#N/A)."""
+    if type(v) is int:
+        return _XL_ERRORS.get(v, "#VALUE!")
+    if isinstance(v, str):
+        return "'" + v if v else None
+    return v
+
+
 class XlwingsWorkbook:
     def __init__(self, book: Any, template: TemplateConfig, busy_timeout: float = 10.0):
         self.book = book
@@ -730,7 +742,7 @@ class XlwingsWorkbook:
         # cell comes as its code and is written as its text (#N/A)
         raw = self._com(lambda: src.api.Range(copy.area).Value2)
         rows = raw if isinstance(raw, tuple) else ((raw,),)
-        vals = tuple(tuple(_XL_ERRORS.get(v, "#VALUE!") if type(v) is int else v for v in row) for row in rows)
+        vals = tuple(tuple(_copy_value(v) for v in row) for row in rows)
         try:
             self._com(lambda: setattr(copy.dst.api.Range(copy.area), "Value2", vals))
         except WorkbookError as exc:

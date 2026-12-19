@@ -1,5 +1,12 @@
 # Changelog
 
+## Time cards: the NIC No. prints in full on the tool's copy (19 Dec 2026)
+
+- **Fixed:** on the tool's copy of the card a NIC No. like 197502400844 showed as 1.98E+11: Excel
+  turned the text into a number when the tool wrote it. Text from the card now goes in as text
+  (Excel's ' prefix, not shown or printed), so long numbers, leading zeros and date-like text
+  look exactly as on Excel's card.
+
 ## Time cards: the EPF No. goes in the box in front of the label (19 Dec 2026)
 
 - **Fixed:** the EPF number went into G1, which holds the calling name. It now goes in the empty
