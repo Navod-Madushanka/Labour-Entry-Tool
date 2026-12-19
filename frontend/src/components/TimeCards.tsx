@@ -5,6 +5,7 @@ import {
   type PrintJob,
   type TimeCardSheet,
   type Worker,
+  type CardMode,
 } from "../api";
 import type { Month } from "../history";
 import { PrintAllBooks } from "./PrintAllBooks";
@@ -142,11 +143,11 @@ export function TimeCards({ master, month, user }: Props) {
     setError(null);
     setPreviewing(true);
   };
-  const startPrint = async (printer: string | null, n: number) => {
+  const startPrint = async (printer: string | null, n: number, mode?: CardMode) => {
     setPreviewing(false);
     setCopies(n);
     try {
-      setJob(await api.printCards(sheet, cell, names, n, user, printer));
+      setJob(await api.printCards(sheet, cell, names, n, user, printer, mode));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -410,6 +411,11 @@ export function TimeCards({ master, month, user }: Props) {
               </>
             )}
           </div>
+          {!!job.no_epf?.length && (
+            <div className="warn-text small">
+              No EPF No. in Labour Detail, printed without it: {job.no_epf.join(", ")}.
+            </div>
+          )}
         </div>
       )}
 

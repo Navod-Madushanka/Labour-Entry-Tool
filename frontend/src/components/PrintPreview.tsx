@@ -1,11 +1,14 @@
-// Before time cards print: the card as it will come out of the printer (Excel's own print of it,
-// as a PDF, with a worker's calling name in it) beside the printer and the page setup. A change
+// Before time cards print: the card as it will come out of the printer (as a PDF, with a worker's
+// calling name in it) beside the printer and the page setup. What prints: the tool's copy of the
+// card (app/cardcopy.py: Excel fills the card, the tool copies it into a hidden workbook of its own
+// and writes the EPF No. from Labour Detail on it, External cards only unless ticked), or Excel's
+// card as before. A change
 // updates the preview by itself a moment later; ◀ ▶ steps through the workers. The page setup is
 // the time card sheet's own (saved in the workbook, like Excel's Page Layout); the printer is used
 // for this run (Excel's own is put back after). Both sides and the paper tray are the printer's own
 // settings: Excel cannot set them.
 import { useEffect, useRef, useState } from "react";
-import { api, type PageSetup, type PrintSetupView } from "../api";
+import { api, type CardMode, type PageSetup, type PrintSetupView } from "../api";
 import { PdfView } from "./PdfView";
 
 const PAPERS = ["A4", "A5", "A3", "Letter", "Legal"] as const;
@@ -15,7 +18,7 @@ export function PrintPreview({ sheet, cell, names, copies: copies0, onPrint, onC
   cell: string;
   names: string[];
   copies: number;
-  onPrint: (printer: string | null, copies: number) => void;
+  onPrint: (printer: string | null, copies: number, mode: CardMode) => void;
   onClose: () => void;
 }) {
   const [setup, setSetup] = useState<PrintSetupView | null>(null);
@@ -26,6 +29,9 @@ export function PrintPreview({ sheet, cell, names, copies: copies0, onPrint, onC
   const [pdf, setPdf] = useState<Blob | null>(null);
   const [busy, setBusy] = useState<string | null>("Opening the card…");
   const [error, setError] = useState<string | null>(null);
+  const [toolCopy, setToolCopy] = useState(true);
+  const [epf, setEpf] = useState<boolean | null>(null); // null: as the card (External: on)
+  const [copyInfo, setCopyInfo] = useState<{ epf_cell: string | null; epf_default: boolean } | null>(null);
   const seq = useRef(0); // only the latest preview is shown
   const saved = useRef<string>(""); // the page setup Excel has now (JSON)
 
@@ -48,6 +54,16 @@ export function PrintPreview({ sheet, cell, names, copies: copies0, onPrint, onC
       });
   }, [sheet]);
 
+  // the tool's copy: where its EPF No. goes; closed (without saving) when the preview closes
+  useEffect(() => {
+    if (!toolCopy || copyInfo) return;
+    api.cardCopy(sheet).then(setCopyInfo).catch(() => undefined); // the preview says what failed
+  }, [sheet, toolCopy, copyInfo]);
+  useEffect(() => () => void api.closeCardCopies().catch(() => undefined), []);
+  const epfOn = epf ?? copyInfo?.epf_default ?? /external/i.test(sheet);
+  const mode: CardMode = { tool_copy: toolCopy, epf: toolCopy ? epfOn : null };
+  const modeKey = JSON.stringify(mode);
+
   // a change: saved to the card's page setup, then the preview again (a moment later, so a few
   // quick changes make one preview); a worker stepped to: the preview at once
   useEffect(() => {
@@ -66,7 +82,7 @@ export function PrintPreview({ sheet, cell, names, copies: copies0, onPrint, onC
             setSetup(v);
             setBusy("Making the preview…");
           }
-          const blob = await api.printPreview(sheet, cell, name);
+          const blob = await api.printPreview(sheet, cell, name, JSON.parse(modeKey));
           if (n !== seq.current) return;
           setPdf(blob);
         } catch (e) {
@@ -78,7 +94,7 @@ export function PrintPreview({ sheet, cell, names, copies: copies0, onPrint, onC
       changed ? 500 : 0,
     );
     return () => clearTimeout(t);
-  }, [page, name, sheet, cell]);
+  }, [page, name, sheet, cell, modeKey]);
 
   const set = (patch: Partial<PageSetup>) => setPage((p) => (p ? { ...p, ...patch } : p));
   const total = names.length * copies;
@@ -124,6 +140,32 @@ export function PrintPreview({ sheet, cell, names, copies: copies0, onPrint, onC
 
           {page && setup && (
             <div className="pp-settings">
+              <fieldset className="pp-group">
+                <legend>What prints</legend>
+                <div className="seg" role="group" aria-label="What prints">
+                  <button className={toolCopy ? "active" : ""} aria-pressed={toolCopy} onClick={() => setToolCopy(true)}
+                    title="Excel fills the card; the tool prints its own copy of it (same look), with the EPF No.">
+                    Tool's copy
+                  </button>
+                  <button className={!toolCopy ? "active" : ""} aria-pressed={!toolCopy} onClick={() => setToolCopy(false)}
+                    title="Excel's own card, as before (no EPF No. added)">
+                    Excel's card
+                  </button>
+                </div>
+                {toolCopy && (
+                  <>
+                    <label className="check small">
+                      <input type="checkbox" checked={epfOn} disabled={copyInfo?.epf_cell === null} onChange={(e) => setEpf(e.target.checked)} /> EPF No.
+                      from Labour Detail
+                      {copyInfo?.epf_cell && <span className="muted"> (in {copyInfo.epf_cell})</span>}
+                    </label>
+                    {copyInfo?.epf_cell === null && <span className="warn-text small">No "EPF No." label found on this card.</span>}
+                    <span className="muted small">
+                      The workbook is not changed: no formula edited, no password needed. If the copy looks wrong, choose Excel's card.
+                    </span>
+                  </>
+                )}
+              </fieldset>
               <label className="field">
                 Printer
                 <select aria-label="Printer" value={printer ?? ""} onChange={(e) => setPrinter(e.target.value || null)}>
@@ -194,7 +236,7 @@ export function PrintPreview({ sheet, cell, names, copies: copies0, onPrint, onC
                 The page setup is saved with the time card sheet (Excel prints the same). Both sides and the paper tray: set them in the
                 printer's own settings.
               </p>
-              <button className="primary big" disabled={!!busy && !pdf} onClick={() => onPrint(printer, copies)}>
+              <button className="primary big" disabled={!!busy && !pdf} onClick={() => onPrint(printer, copies, mode)}>
                 🖨 Print {names.length} time card{names.length === 1 ? "" : "s"}
                 {copies > 1 ? ` (${total} pages)` : ""}
               </button>

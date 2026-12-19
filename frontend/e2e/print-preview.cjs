@@ -14,7 +14,8 @@ const SHOTS = process.argv[2];
   p.on("response", async (r) => {
     if (r.url().endsWith("/api/timecards/preview") && r.status() === 200) {
       const body = (await r.body()).toString("latin1");
-      previews.push({ name: (body.match(/Calling name: ([^)]*)\)/) || [])[1], box: (body.match(/MediaBox \[([^\]]*)\]/) || [])[1], bw: body.includes("Black and white") });
+      previews.push({ name: (body.match(/Calling name: ([^)]*)\)/) || [])[1], box: (body.match(/MediaBox \[([^\]]*)\]/) || [])[1], bw: body.includes("Black and white"),
+        copy: body.includes("tool's copy"), epf: /EPF No\.:/.test(body) });
     }
   });
   await p.goto(BASE);
@@ -29,6 +30,7 @@ const SHOTS = process.argv[2];
   let v = await last(1);
   console.log("first preview:", JSON.stringify(v));
   if (v.name !== "AAA-01" || v.box !== "0 0 595 842") throw new Error("AAA-01 on A4 portrait");
+  if (!v.copy || v.epf) throw new Error("the tool's copy by default; no EPF No. on the Internal card");
   // drawn in the page (PDF.js): a page, taller than wide (A4 portrait)
   const shape = async () => dlg.locator("canvas.pdf-page").first().evaluate((c) => c.width / c.height);
   await dlg.locator("canvas.pdf-page").first().waitFor({ timeout: 20000 });
@@ -62,6 +64,29 @@ const SHOTS = process.argv[2];
   await dlg.waitFor({ state: "detached" });
   await p.waitForFunction(() => /Practice run done/.test(document.querySelector(".tc-progress")?.textContent ?? ""), null, { timeout: 30000 });
   console.log("printed:", (await p.locator(".tc-progress").innerText()).replace(/\s+/g, " "));
+  // the External card: the tool's copy with the EPF No.; Excel's card: as before; the print says which
+  await p.locator("#tc-sheet").selectOption("Time Card (External)");
+  await p.getByRole("button", { name: /^🖨 ?Print 3 time cards|^Print 3 time cards/ }).click();
+  await dlg.waitFor();
+  v = await last(previews.length + 1);
+  console.log("External:", JSON.stringify(v));
+  if (!v.copy || !v.epf) throw new Error("EPF No. on the External card");
+  await dlg.getByText("EPF No. from Labour Detail").waitFor();
+  await dlg.getByRole("button", { name: "Excel's card" }).click();
+  v = await last(previews.length + 1);
+  console.log("Excel's card:", JSON.stringify(v));
+  if (v.copy || v.epf) throw new Error("Excel's card: no copy, no EPF No.");
+  await dlg.getByRole("button", { name: "Tool's copy" }).click();
+  v = await last(previews.length + 1);
+  const sent = p.waitForRequest((r) => r.url().endsWith("/api/timecards/print"));
+  await dlg.getByRole("button", { name: /^🖨 Print 3 time cards/ }).click();
+  const body = JSON.parse((await sent).postData());
+  console.log("print sent:", JSON.stringify({ tool_copy: body.tool_copy, epf: body.epf }));
+  if (body.tool_copy !== true || body.epf !== true) throw new Error("the run prints the tool's copy with the EPF No.");
+  // made-up workers have no EPF No.: the run says so
+  await p.waitForFunction(() => /No EPF No\. in Labour Detail.*AAA-03/.test(document.querySelector(".tc-progress")?.textContent ?? ""), null, { timeout: 30000 });
+  const note = await p.locator(".tc-progress").innerText();
+  console.log("run:", note.replace(/\s+/g, " "));
   if (errs.length) throw new Error(errs.join("\n"));
   await b.close();
   console.log("print-preview e2e: ok");

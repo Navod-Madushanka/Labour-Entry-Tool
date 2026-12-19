@@ -13,7 +13,9 @@ def test_the_tool_never_closes_excel():
     anywhere = re.compile(r"\.(quit|kill|Quit)\(|taskkill|\.Close\b")
     excel_close = re.compile(r"\.close\b|\.Close\b")
     # not Excel: the openpyxl reader of an uploaded name list, the change-log database
-    allowed = {("timecards.py", "wb.close()"), ("api/setup.py", "book.service.audit.close()")}
+    allowed = {("timecards.py", "wb.close()"), ("api/setup.py", "book.service.audit.close()"),
+               # the tool's own hidden card copy (app/cardcopy.py): a new book, never saved, checked first
+               ("excel/xlwings_adapter.py", "nb.api.Close(SaveChanges=False)  # tool's own unsaved card copy only")}
     root = pathlib.Path(app.__file__).parent
     hits = []
     for path in root.rglob("*.py"):

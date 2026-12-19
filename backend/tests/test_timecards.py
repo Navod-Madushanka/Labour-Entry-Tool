@@ -275,3 +275,50 @@ def test_print_setup_preview_and_printer(small_snapshot, tmp_path):
         assert job["error"] is None and fake.printed_on == ["Microsoft Print to PDF"] * 2
         assert fake.printer == "Practice printer (nothing prints)"
         assert c.post("/api/timecards/print", json={**body, "printer": "Nope"}).status_code == 422
+
+
+def test_tool_copy_with_epf_on_external_card_only(small_snapshot, tmp_path):
+    """The tool's copy is printed (not Excel's card); the EPF number from Labour Detail goes on the
+    External card only, and the copies are closed when the run ends."""
+    app = practice_app(small_snapshot, tmp_path)
+    ext, inn = "Time Card (External)", "Time Card (Internal)"
+    with TestClient(app) as c:
+        fake = app.state.service.workbook
+        assert c.get("/api/timecards/copy", params={"sheet": ext}).json() == {"epf_cell": "D1", "epf_default": True}
+        assert c.get("/api/timecards/copy", params={"sheet": inn}).json()["epf_default"] is False
+        # preview: the copy, with the EPF number on External only
+        r = c.post("/api/timecards/preview", json={"sheet": ext, "cell": "E8", "name": "INC-02"})
+        assert b"EPF No.: E-77" in r.content and b"tool's copy" in r.content
+        r = c.post("/api/timecards/preview", json={"sheet": inn, "cell": "E8", "name": "INC-02"})
+        assert b"EPF No." not in r.content and b"tool's copy" in r.content
+        r = c.post("/api/timecards/preview", json={"sheet": inn, "cell": "E8", "name": "INC-02", "epf": True})
+        assert b"EPF No.: E-77" in r.content
+        r = c.post("/api/timecards/preview", json={"sheet": ext, "cell": "E8", "name": "INC-02", "tool_copy": False})
+        assert b"Excel's print" in r.content
+        assert sorted(fake.copies_open) == [ext, inn]
+        assert c.post("/api/timecards/copy/close").status_code == 200 and fake.copies_open == []
+        # a run: the copy is printed; a worker without an EPF number is reported
+        body = {"sheet": ext, "cell": "E8", "names": ["INB-01", "INC-02"], "user": "Clerk"}
+        c.post("/api/timecards/print", json=body)
+        job = wait_done(c)
+        assert job["error"] is None and job["tool_copy"] and job["no_epf"] == ["INB-01"]
+        assert fake.copy_prints == [(ext, "INB-01", ""), (ext, "INC-02", "E-77")]
+        assert fake.copies_open == []
+        # Excel's card, as before
+        c.post("/api/timecards/print", json={**body, "tool_copy": False})
+        job = wait_done(c)
+        assert job["no_epf"] == [] and len(fake.copy_prints) == 2 and len(fake.printed) == 4
+
+
+def test_epf_value_cell():
+    from app.timecards import epf_value_cell, wants_epf
+
+    # a filled cell right of the label (a formula counts)
+    vals = [["Name", None, None, "EPF No.", None, None, "1234"]]
+    forms = [["Name", None, None, "EPF No.", None, None, "=VLOOKUP(E8,X,4,0)"]]
+    assert epf_value_cell(vals, forms) == "G1"
+    # nothing right of it: the column of the NIC No. value in the next row
+    vals = [["EPF No.", None, None, None], ["NIC No.", None, None, "991234567V"]]
+    assert epf_value_cell(vals, vals) == "D1"
+    assert epf_value_cell([["Name", "x"]], [["Name", "x"]]) is None
+    assert wants_epf("Time Card (External)") and not wants_epf("Time Card (Internal)")

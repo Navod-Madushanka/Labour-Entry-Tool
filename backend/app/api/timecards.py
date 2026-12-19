@@ -37,6 +37,8 @@ class PrintRequest(BaseModel):
     copies: int = Field(1, ge=1, le=5)
     user: str = Field(min_length=1)
     printer: str | None = None  # print to this printer (Excel's printer is put back after)
+    tool_copy: bool = True  # print the tool's copy of the card (app/cardcopy.py), not Excel's card
+    epf: bool | None = None  # the EPF number on the copy (None: on External cards only)
 
 
 class PrintPart(BaseModel):
@@ -53,6 +55,8 @@ class PrintAllRequest(BaseModel):
     copies: int = Field(1, ge=1, le=5)
     user: str = Field(min_length=1)
     printer: str | None = None
+    tool_copy: bool = True
+    epf: bool | None = None
 
 
 class Job(BaseModel):
@@ -70,6 +74,8 @@ class Job(BaseModel):
     left: list[str] = Field(default_factory=list)  # not printed yet, after a stop or an error
     error: str | None = None
     user: str | None = None
+    tool_copy: bool = False  # the tool's copy is printed
+    no_epf: list[str] = Field(default_factory=list)  # printed without an EPF No. (none in Labour Detail)
 
 
 class _State:
@@ -86,9 +92,12 @@ class _Part:
     """Cards to print from one workbook: its service, card sheet, calling name cell and names."""
 
     def __init__(self, workbook: str | None, service: EntryService, sheet: str, cell: str,
-                 names: list[str], copies: int) -> None:  # fmt: skip
+                 names: list[str], copies: int, copy: bool = False, epf: bool | None = None) -> None:  # fmt: skip
         self.workbook, self.service, self.sheet, self.cell = workbook, service, sheet, cell
-        self.names, self.copies = list(names), copies
+        self.names, self.copies, self.copy, self.epf = list(names), copies, copy, epf
+
+    def rest(self, names: list[str]) -> "_Part":
+        return _Part(self.workbook, self.service, self.sheet, self.cell, names, self.copies, self.copy, self.epf)
 
 
 def _state(request: Request) -> _State:
@@ -164,7 +173,8 @@ async def resume(request: Request) -> Job:
         prev = st.job
         st.job = prev.model_copy(update={"running": True, "stopped": False, "paused": False,
                                          "error": None, "left": [], "current": None,
-                                         "printed": list(prev.printed)})  # fmt: skip
+                                         "printed": list(prev.printed),
+                                         "no_epf": list(prev.no_epf)})  # fmt: skip
     _launch(request, st, parts)
     return st.job
 
@@ -193,10 +203,10 @@ async def start(body: PrintRequest, request: Request) -> Job:
                 raise HTTPException(422, f"{body.printer} is not a printer on this PC.")
         st.stop.clear()
         st.pause.clear()
-        parts = [_Part(None, service, body.sheet, body.cell, body.names, body.copies)]
+        parts = [_Part(None, service, body.sheet, body.cell, body.names, body.copies, body.tool_copy, body.epf)]
         st.printer = body.printer
         st.job = Job(running=True, practice=service.mode == "demo", sheet=body.sheet,
-                     total=len(body.names), user=body.user)  # fmt: skip
+                     total=len(body.names), user=body.user, tool_copy=body.tool_copy)  # fmt: skip
     _launch(request, st, parts)
     return st.job
 
@@ -227,7 +237,8 @@ async def start_all(body: PrintAllRequest, request: Request) -> Job:
             missing = [n for n in part.names if n not in known]
             if missing:
                 raise HTTPException(422, f"Not in Labour Detail of {part.workbook}: {', '.join(missing[:10])}")
-            parts.append(_Part(part.workbook, service, part.sheet, part.cell, part.names, body.copies))
+            parts.append(_Part(part.workbook, service, part.sheet, part.cell, part.names, body.copies,
+                               body.tool_copy, body.epf))  # fmt: skip
         if body.printer:
             printers, _ = await asyncio.wait_for(
                 request.app.state.get_worker().run(lambda s: s.workbook.printers(), parts[0].service), EXCEL_WAIT)
@@ -238,7 +249,7 @@ async def start_all(body: PrintAllRequest, request: Request) -> Job:
         st.printer = body.printer
         st.job = Job(running=True, practice=all(p.service.mode == "demo" for p in parts),
                      sheet=parts[0].sheet, workbook=parts[0].workbook, workbooks=len(parts),
-                     total=sum(len(p.names) for p in parts), user=body.user)  # fmt: skip
+                     total=sum(len(p.names) for p in parts), user=body.user, tool_copy=body.tool_copy)  # fmt: skip
     _launch(request, st, parts)
     return st.job
 
@@ -277,7 +288,10 @@ def _run(st: _State, worker, parts: list[_Part], printer: str | None = None) -> 
                     job.stopped = True
                     break
                 job.current = name
-                worker.call(part.service.print_timecard, part.sheet, part.cell, name, part.copies)
+                found = worker.call(part.service.print_timecard, part.sheet, part.cell, name,
+                                    part.copies, part.copy, part.epf)  # fmt: skip
+                if found is False:
+                    job.no_epf.append(name)
                 job.printed.append(name)
                 job.done += 1
                 i += 1
@@ -287,12 +301,17 @@ def _run(st: _State, worker, parts: list[_Part], printer: str | None = None) -> 
         except Exception as exc:  # keep the job state truthful whatever happens
             job.error = f"Printing stopped: {exc}"
         finally:
+            if part.copy:
+                try:
+                    worker.call(part.service.close_card_copies, part.sheet)
+                except Exception:
+                    pass
             try:
                 worker.call(part.service.restore_timecard_cell, part.sheet, part.cell, original)
             except Exception as exc:
                 job.error = (job.error + " " if job.error else "") + f"Could not put back {part.cell}: {exc}"
         if job.stopped or job.error:
-            rest = _Part(part.workbook, part.service, part.sheet, part.cell, part.names[i:], part.copies)
+            rest = part.rest(part.names[i:])
             st.left = ([rest] if rest.names else []) + parts[n + 1:]
             break
     if before:
@@ -376,6 +395,8 @@ class PreviewRequest(BaseModel):
     sheet: str
     cell: str
     name: str
+    tool_copy: bool = True  # the tool's copy (app/cardcopy.py), else Excel's card
+    epf: bool | None = None  # the EPF number on the copy (None: on External cards only)
 
 
 @router.post("/preview")
@@ -383,5 +404,28 @@ async def preview(body: PreviewRequest, request: Request) -> Response:
     """The card as it will print for this worker: Excel's print as a PDF."""
     if _state(request).job.running:
         raise HTTPException(409, "Cards are printing: the preview comes back when they are done.")
-    data = await run_service(request, lambda s: s.timecard_preview(body.sheet, body.cell, body.name))
+    data = await run_service(
+        request, lambda s: s.timecard_preview(body.sheet, body.cell, body.name, body.tool_copy, body.epf)
+    )
     return Response(data, media_type="application/pdf", headers={"Cache-Control": "no-store"})
+
+
+class CopyInfo(BaseModel):
+    epf_cell: str | None = None  # where the EPF number goes ("EPF No." label not found: None)
+    epf_default: bool = False  # ticked by itself: the External card
+
+
+@router.get("/copy", response_model=CopyInfo)
+async def copy_info(request: Request, sheet: str = Query(...)) -> CopyInfo:
+    """Makes the tool's copy of this card (if not made yet) and says where its EPF number goes."""
+    if _state(request).job.running:
+        raise HTTPException(409, "Cards are printing: wait until they are done.")
+    return CopyInfo(**await run_service(request, lambda s: s.card_copy_info(sheet)))
+
+
+@router.post("/copy/close")
+async def close_copies(request: Request) -> dict:
+    """The preview closed: the tool's copies are closed without saving (a run makes its own)."""
+    if not _state(request).job.running:
+        await run_service(request, lambda s: s.close_card_copies())
+    return {"closed": True}

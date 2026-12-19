@@ -128,3 +128,43 @@ def names_from_file(filename: str, data: bytes, known: set[str]) -> tuple[list[s
             names.append(str(value).strip())
     letter = chr(ord("A") + col) if col < 26 else f"column {col + 1}"
     return names, f"{sheet + ', ' if sheet else ''}column {letter}"
+
+
+# --- the tool's copy of a card (app/cardcopy.py): where its EPF No. goes ------------------------
+
+EPF_LABEL = re.compile(r"^\s*e\.?p\.?f\b", re.I)
+NIC_LABEL = re.compile(r"^\s*n\.?i\.?c\b", re.I)
+
+
+def _filled_right_of(values, formulas, r: int, c: int) -> int | None:
+    row = values[r] if r < len(values) else []
+    frow = formulas[r] if r < len(formulas) else []
+    for cc in range(c + 1, max(len(row), len(frow))):
+        f = frow[cc] if cc < len(frow) else None
+        v = row[cc] if cc < len(row) else None
+        if (isinstance(f, str) and f.startswith("=")) or str(v or "").strip():
+            return cc
+    return None
+
+
+def epf_value_cell(values: Sequence[Sequence[object]], formulas: Sequence[Sequence[object]]) -> str | None:
+    """The cell beside the card's "EPF No." label (where the tool's copy gets the EPF number): the
+    first filled cell right of it, else the column of the NIC No. value in the rows around it."""
+    for r, row in enumerate(values):
+        for c, v in enumerate(row):
+            if not (isinstance(v, str) and EPF_LABEL.match(v)):
+                continue
+            col = _filled_right_of(values, formulas, r, c)
+            if col is None:
+                for rr in (r + 1, r - 1, r + 2):
+                    line = values[rr] if 0 <= rr < len(values) else []
+                    nic = next((i for i, x in enumerate(line) if isinstance(x, str) and NIC_LABEL.match(x)), None)
+                    if nic is not None and (col := _filled_right_of(values, formulas, rr, nic)) is not None:
+                        break
+            return f"{index_to_col(col + 1)}{r + 1}" if col is not None else None
+    return None
+
+
+def wants_epf(sheet: str) -> bool:
+    """The EPF number goes on the External card only (the Internal card is left as Excel fills it)."""
+    return "external" in sheet.casefold()

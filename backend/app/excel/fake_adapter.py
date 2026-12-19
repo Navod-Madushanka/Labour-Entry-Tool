@@ -79,6 +79,8 @@ class FakeWorkbook:
         self.printed: list[tuple[str, str, int]] = []
         self.printed_on: list[str] = []  # the printer of each card printed
         self.page_setups: dict = {}
+        self.copies_open: list[str] = []  # the tool's card copies open now (sheet)
+        self.copy_prints: list[tuple] = []  # (sheet, calling name, EPF written or None)
         self.batches: list[list[RangeWrite]] = []
         self.saves = 0
         self.copies: list[Path] = []
@@ -176,7 +178,31 @@ class FakeWorkbook:
     def set_page_setup(self, sheet: str, page) -> None:
         self.page_setups[sheet] = page
 
+    # practice: the tool's copy of a card (app/cardcopy.py), drawn like the preview below
+    def card_copy_open(self, sheet: str):
+        from app.cardcopy import CardCopy
+
+        self.copies_open.append(sheet)
+        return CardCopy(sheet=sheet, area="A1:K45", epf_cell="D1" if "external" in sheet.casefold() else "G1")
+
+    def card_copy_fill(self, copy, cell: str, calling_name: str, epf) -> None:
+        copy.filled = {"name": calling_name, "epf": epf}
+
+    def card_copy_print(self, copy, copies: int = 1) -> None:
+        self.printed.append((copy.sheet, copy.filled["name"], copies))
+        self.printed_on.append(self.printer)
+        self.copy_prints.append((copy.sheet, copy.filled["name"], copy.filled["epf"]))
+
+    def card_copy_pdf(self, copy, path: Path) -> None:
+        self._draw(copy.sheet, copy.filled["name"], path, copy=True, epf=copy.filled["epf"])
+
+    def card_copy_close(self, copy) -> None:
+        self.copies_open.remove(copy.sheet)
+
     def card_pdf(self, sheet: str, cell: str, calling_name: str, path: Path) -> None:
+        self._draw(sheet, calling_name, path)
+
+    def _draw(self, sheet: str, calling_name: str, path: Path, copy: bool = False, epf=None) -> None:
         from app.printsetup import PAPER_POINTS, simple_pdf
 
         page = self.page_setup(sheet)
@@ -186,6 +212,7 @@ class FakeWorkbook:
         worker = next((x for x in self.read_master().workers if x.calling_name == calling_name), None)
         fit = {"page": "fit to one page", "width": "fit the width"}.get(page.fit, f"{page.zoom}%")
         lines = [
+            *([f"EPF No.: {epf}"] if epf is not None else []),
             f"Calling name: {calling_name}",
             f"Name: {worker.name if worker else ''}",
             f"Trade: {worker.trade_group if worker else ''}",
@@ -194,7 +221,7 @@ class FakeWorkbook:
             "Black and white" if page.black_white else "Colour",
             f"Printer: {self.printer}",
             "",
-            "Practice copy: a stand-in for Excel's print of the card.",
+            "Practice copy: a stand-in for " + ("the tool's copy of the card." if copy else "Excel's print of the card."),
         ]
         Path(path).write_bytes(simple_pdf(lines, w, h, title=f"TIME CARD - {sheet}"))
 

@@ -303,6 +303,7 @@ class EntryService:
         # missing from the file (save tracking, app/recovery.py)
         self.started_at = dt.datetime.now().astimezone().isoformat(timespec="seconds")
         self._last_reread = float("-inf")
+        self._card_copies: dict = {}  # sheet -> the tool's copy of that card (app/cardcopy.py)
 
     @property
     def unsaved(self) -> bool:
@@ -324,6 +325,7 @@ class EntryService:
         return self._workbook
 
     def disconnect(self) -> None:
+        self._card_copies.clear()  # they went with Excel
         self._workbook = None
         self._master = None
         self._days.clear()
@@ -1261,11 +1263,60 @@ class EntryService:
         if not re.fullmatch(r"[A-Z]{1,3}[1-9]\d{0,4}", cell):
             raise ValueError(f"{cell!r} is not a single cell like E8.")
 
-    def print_timecard(self, sheet: str, cell: str, calling_name: str, copies: int = 1) -> None:
+    def print_timecard(self, sheet: str, cell: str, calling_name: str, copies: int = 1,
+                       copy: bool = False, epf: bool | None = None) -> bool:  # fmt: skip
+        """One card. ``copy``: the tool's copy is printed (app/cardcopy.py), with the EPF number
+        from Labour Detail when ``epf`` (None: on the External card only). Returns False when the
+        EPF number was wanted and Labour Detail has none for this worker."""
         self._check_card_target(sheet, cell)
         if calling_name not in {w.calling_name for w in self.master().workers}:
             raise KeyError(f"{calling_name} is not in Labour Detail.")
-        self.workbook.print_card(sheet, cell, calling_name, copies)
+        if not copy:
+            self.workbook.print_card(sheet, cell, calling_name, copies)
+            return True
+        card, found = self._fill_copy(sheet, cell, calling_name, epf)
+        self.workbook.card_copy_print(card, copies)
+        return found
+
+    # --- the tool's copy of a card, with the EPF number (app/cardcopy.py) ---
+
+    def epf_of(self, calling_name: str) -> str:
+        """The worker's EPF number from Labour Detail as printed ("1234", not 1234.0); "" if none."""
+        w = next((x for x in self.master().workers if x.calling_name == calling_name), None)
+        v = w.epf if w else None
+        if isinstance(v, float) and v.is_integer():
+            v = int(v)
+        return "" if v is None else str(v).strip()
+
+    def _fill_copy(self, sheet: str, cell: str, calling_name: str, epf: bool | None):
+        from app.timecards import wants_epf
+
+        card = self._card_copies.get(sheet)
+        if card is None:
+            card = self._card_copies[sheet] = self.workbook.card_copy_open(sheet)
+        want = wants_epf(sheet) if epf is None else epf
+        value = self.epf_of(calling_name) if want and card.epf_cell else None
+        self.workbook.card_copy_fill(card, cell, calling_name, value)
+        return card, not want or bool(value)
+
+    def card_copy_info(self, sheet: str) -> dict:
+        """Where the EPF number goes on the tool's copy of this card (None: no "EPF No." label)."""
+        from app.timecards import wants_epf
+
+        card = self._card_copies.get(sheet)
+        if card is None:
+            card = self._card_copies[sheet] = self.workbook.card_copy_open(sheet)
+        return {"epf_cell": card.epf_cell, "epf_default": wants_epf(sheet)}
+
+    def close_card_copies(self, sheet: str | None = None) -> None:
+        """Close the tool's copies (all, or this sheet's) without saving."""
+        for name in [s for s in self._card_copies if sheet is None or s == sheet]:
+            card = self._card_copies.pop(name)
+            if self._workbook is not None:
+                try:
+                    self._workbook.card_copy_close(card)
+                except Exception:  # Excel closed it already
+                    pass
 
     # --- the printer and the card's page setup, and the preview (app/printsetup.py) ---
 
@@ -1281,9 +1332,11 @@ class EntryService:
         """The time card sheet's page setup (saved in the workbook, as Excel's Page Layout)."""
         self._check_card_target(sheet, "A1")
         self.workbook.set_page_setup(sheet, page)
+        self.close_card_copies(sheet)  # the next copy takes the new setup
         return self.print_setup(sheet)
 
-    def timecard_preview(self, sheet: str, cell: str, calling_name: str) -> bytes:
+    def timecard_preview(self, sheet: str, cell: str, calling_name: str, copy: bool = False,
+                         epf: bool | None = None) -> bytes:  # fmt: skip
         """The card as it will print for this worker, as a PDF; the calling name cell is put back."""
         import tempfile
 
@@ -1294,7 +1347,11 @@ class EntryService:
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "card.pdf"
-                self.workbook.card_pdf(sheet, cell, calling_name, path)
+                if copy:
+                    card, _ = self._fill_copy(sheet, cell, calling_name, epf)
+                    self.workbook.card_copy_pdf(card, path)
+                else:
+                    self.workbook.card_pdf(sheet, cell, calling_name, path)
                 if not path.exists():
                     raise WorkbookError("Excel did not make the preview.")
                 return path.read_bytes()

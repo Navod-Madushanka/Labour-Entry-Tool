@@ -462,6 +462,14 @@ export interface PrintJob {
   paused: boolean; // waits after the card being printed
   left: string[]; // not printed yet, after a stop or an error
   error: string | null;
+  tool_copy?: boolean; // the tool's copy of the card was printed (not Excel's)
+  no_epf?: string[]; // printed without an EPF No.: none in Labour Detail
+}
+
+/** How the cards print: the tool's copy (with the EPF No. from Labour Detail if epf) or Excel's card. */
+export interface CardMode {
+  tool_copy: boolean;
+  epf: boolean | null; // null: on the External card only
 }
 
 /** A supervisor offered at push: used before (latest first), or typed in by hand. */
@@ -741,15 +749,19 @@ export const api = {
   timecardsAll: () => call<BookCards[]>("GET", "/api/timecards/all"),
   timecardList: (file: File) => send<{ names: string[]; source: string }>("/api/timecards/list", file),
   // printer: print to it (Excel's own printer is put back after the run); none: Excel's
-  printCards: (sheet: string, cell: string, names: string[], copies: number, user: string, printer?: string | null) =>
-    call<PrintJob>("POST", "/api/timecards/print", { sheet, cell, names, copies, user, printer: printer ?? null }),
+  printCards: (sheet: string, cell: string, names: string[], copies: number, user: string, printer?: string | null, mode?: CardMode) =>
+    call<PrintJob>("POST", "/api/timecards/print", { sheet, cell, names, copies, user, printer: printer ?? null, ...(mode ?? {}) }),
+  // the tool's copy of the card: made now, and where its EPF No. goes (app/cardcopy.py)
+  cardCopy: (sheet: string) =>
+    call<{ epf_cell: string | null; epf_default: boolean }>("GET", `/api/timecards/copy?sheet=${encodeURIComponent(sheet)}`),
+  closeCardCopies: () => call<{ closed: boolean }>("POST", "/api/timecards/copy/close"),
   printSetup: (sheet: string) => call<PrintSetupView>("GET", `/api/timecards/setup?sheet=${encodeURIComponent(sheet)}`),
   savePrintSetup: (sheet: string, page: PageSetup) => call<PrintSetupView>("POST", "/api/timecards/setup", { sheet, page }),
-  printPreview: async (sheet: string, cell: string, name: string): Promise<Blob> => {
+  printPreview: async (sheet: string, cell: string, name: string, mode?: CardMode): Promise<Blob> => {
     const res = await fetch("/api/timecards/preview", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sheet, cell, name }),
+      body: JSON.stringify({ sheet, cell, name, ...(mode ?? {}) }),
     });
     if (!res.ok) {
       let detail = res.statusText;

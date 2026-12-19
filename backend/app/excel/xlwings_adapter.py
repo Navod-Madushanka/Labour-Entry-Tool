@@ -305,6 +305,11 @@ def connect_named(name: str, path: Path | None, config: Config) -> XlwingsWorkbo
     return XlwingsWorkbook(book, config.template, config.excel.busy_timeout)
 
 
+# Excel's cell error codes (as COM gives them in Value2) and their text, for the tool's card copy
+_XL_ERRORS = {-2146826281: "#DIV/0!", -2146826246: "#N/A", -2146826259: "#NAME?", -2146826288: "#NULL!",
+              -2146826252: "#NUM!", -2146826265: "#REF!", -2146826273: "#VALUE!"}  # fmt: skip
+
+
 class XlwingsWorkbook:
     def __init__(self, book: Any, template: TemplateConfig, busy_timeout: float = 10.0):
         self.book = book
@@ -631,6 +636,109 @@ class XlwingsWorkbook:
         # ExportAsFixedFormat(Type=PDF, Filename, Quality=standard, IncludeDocProperties, IgnorePrintAreas=False)
         self._com(lambda: sht.api.ExportAsFixedFormat(0, str(Path(path).resolve()), 0, True, False),
                   timeout=max(self.busy_timeout, 60.0), transient=False)  # fmt: skip
+
+    # --- the tool's copy of a time card (app/cardcopy.py) ---
+
+    def card_copy_open(self, sheet: str):
+        """A hidden workbook of the tool's own, with the card's look: its formats (merged cells,
+        borders, fonts), column widths, row heights, pictures and page setup. Excel refusing to
+        copy from the protected card: said, and the card prints as before."""
+        from app.cardcopy import CardCopy
+        from app.timecards import epf_value_cell
+
+        src = self._sheet(sheet)
+        values, formulas = self.card_block(sheet)
+        epf_cell = epf_value_cell(values, formulas)
+        app = self.book.app
+
+        def build() -> CardCopy:
+            ps = src.api.PageSetup
+            area = str(ps.PrintArea or "").replace("$", "") or str(src.api.UsedRange.Address).replace("$", "")
+            area = area.split(",")[0]  # one print area (the card)
+            nb = app.books.add()
+            try:
+                nb.api.Windows(1).Visible = False
+            except Exception:
+                pass
+            dst = nb.sheets[0]
+            try:
+                src.api.Range(area).Copy(dst.api.Range(area))  # formats, merged cells, pictures
+            except Exception as exc:
+                self._close_own_copy(nb)
+                raise WorkbookError(
+                    f"Excel would not copy {sheet} for the tool's copy ({exc}). Choose \"Excel's card\" to print as before."
+                ) from exc
+            rng = src.api.Range(area)
+            for c in range(1, rng.Columns.Count + 1):
+                dst.api.Columns(rng.Column + c - 1).ColumnWidth = src.api.Columns(rng.Column + c - 1).ColumnWidth
+            for r in range(1, rng.Rows.Count + 1):
+                dst.api.Rows(rng.Row + r - 1).RowHeight = src.api.Rows(rng.Row + r - 1).RowHeight
+            d = dst.api.PageSetup
+            try:
+                app.api.PrintCommunication = False
+            except Exception:
+                pass
+            try:
+                for prop in ("Orientation", "PaperSize", "LeftMargin", "RightMargin", "TopMargin",
+                             "BottomMargin", "HeaderMargin", "FooterMargin", "CenterHorizontally",
+                             "CenterVertically", "BlackAndWhite", "PrintGridlines"):  # fmt: skip
+                    try:
+                        setattr(d, prop, getattr(ps, prop))
+                    except Exception:
+                        pass
+                zoom = ps.Zoom
+                if isinstance(zoom, (int, float)) and not isinstance(zoom, bool) and zoom:
+                    d.Zoom = zoom
+                else:
+                    d.Zoom = False
+                    d.FitToPagesWide = ps.FitToPagesWide
+                    d.FitToPagesTall = ps.FitToPagesTall
+                d.PrintArea = area
+            finally:
+                try:
+                    app.api.PrintCommunication = True
+                except Exception:
+                    pass
+            return CardCopy(sheet=sheet, area=area, epf_cell=epf_cell, book=nb, dst=dst)
+
+        return self._com(build, timeout=max(self.busy_timeout, 60.0), transient=False)
+
+    def card_copy_fill(self, copy, cell: str, calling_name: str, epf) -> None:
+        """This worker's card: Excel fills the card, its values go into the copy, then the EPF."""
+        src = self._sheet(copy.sheet)
+        self._com(lambda: setattr(src.range(cell), "value", calling_name))
+        self._com(self.book.app.calculate)
+        # Excel's raw values (dates and times as numbers: the copy has the card's formats); an error
+        # cell comes as its code and is written as its text (#N/A)
+        raw = self._com(lambda: src.api.Range(copy.area).Value2)
+        rows = raw if isinstance(raw, tuple) else ((raw,),)
+        vals = tuple(tuple(_XL_ERRORS.get(v, "#VALUE!") if type(v) is int else v for v in row) for row in rows)
+        self._com(lambda: setattr(copy.dst.api.Range(copy.area), "Value2", vals))
+        if epf is not None and copy.epf_cell:
+            self._com(lambda: setattr(copy.dst.range(copy.epf_cell), "value", epf or None))
+
+    def card_copy_print(self, copy, copies: int = 1) -> None:
+        app = self.book.app
+        wait = max(self.busy_timeout, PRINT_PATIENCE)
+        self._com(lambda: copy.dst.api.PrintOut(Copies=copies), timeout=wait, transient=False)
+        self._wait_ready(app, wait)
+
+    def card_copy_pdf(self, copy, path: Path) -> None:
+        self._com(lambda: copy.dst.api.ExportAsFixedFormat(0, str(Path(path).resolve()), 0, True, False),
+                  timeout=max(self.busy_timeout, 60.0), transient=False)  # fmt: skip
+
+    def card_copy_close(self, copy) -> None:
+        try:
+            self._com(lambda: self._close_own_copy(copy.book))
+        except Exception:  # already gone
+            pass
+
+    def _close_own_copy(self, nb: Any) -> None:
+        """The one close in the tool: its own card copy, a new book never saved (no path), never
+        the workbook in use or any other open file."""
+        if nb is None or nb.name == self.book.name or str(nb.api.Path or ""):
+            return
+        nb.api.Close(SaveChanges=False)  # tool's own unsaved card copy only
 
     def _wait_ready(self, app: Any, timeout: float) -> None:
         """After PrintOut Excel goes on spooling (its "Printing…" box) and turns calls away: wait

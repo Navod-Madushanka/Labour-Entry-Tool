@@ -1,5 +1,21 @@
 # Changelog
 
+## Time cards: the tool's copy of the card, with the EPF No. (19 Dec 2026)
+
+- Time cards now print from **the tool's own copy** of the card instead of Excel's card. Excel
+  still fills the card (the calling name goes in as before), then the tool copies it into a hidden
+  workbook of its own: the look (merged cells, borders, fonts, column widths, row heights, logo,
+  page setup) once per run, and each worker's values. On the **External** card it writes the
+  worker's **EPF No. from Labour Detail** in the cell beside the "EPF No." label. The workbook is
+  not changed: no formula is edited and no password is needed. The copy is closed without saving
+  when the run or the preview ends.
+- The print preview has a **What prints** switch: *Tool's copy* (the default) or *Excel's card*
+  (as before). For the tool's copy, **EPF No. from Labour Detail** is ticked by itself on External
+  cards; you can tick it for the Internal card too. The preview shows which cell gets the number.
+- After a run, workers with no EPF No. in Labour Detail are listed ("printed without it").
+- **Print for every open workbook** prints the tool's copy too, with the EPF No. on External cards.
+- If Excel refuses to copy a card, the run stops and says so; choose *Excel's card* to print as before.
+
 ## Time cards: print preview and printer settings (19 Dec 2026)
 
 - **Print time cards** now opens a preview first: the card as it will come out of the printer,
