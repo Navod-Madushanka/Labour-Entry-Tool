@@ -289,6 +289,7 @@ def test_tool_copy_with_epf_on_external_card_only(small_snapshot, tmp_path):
         # preview: the copy, with the EPF number on External only
         r = c.post("/api/timecards/preview", json={"sheet": ext, "cell": "E8", "name": "INC-02"})
         assert b"EPF No.: E-77" in r.content and b"tool's copy" in r.content
+        assert r.headers["x-epf-cell"] == "D1" and r.headers["x-epf"] == "E-77"  # shown beside the preview
         r = c.post("/api/timecards/preview", json={"sheet": inn, "cell": "E8", "name": "INC-02"})
         assert b"EPF No." not in r.content and b"tool's copy" in r.content
         r = c.post("/api/timecards/preview", json={"sheet": inn, "cell": "E8", "name": "INC-02", "epf": True})
@@ -361,7 +362,7 @@ def test_epf_cell_found_from_the_cells_not_what_they_show():
 
     block = [[None, "EPF No.", None, None], [None, "NIC No.", None, None]]
     ext = _Sheet({(1, 2): "EPF No.", (2, 2): "NIC No."}, formulas={(2, 4)}, merged=[(1, 2, 2), (2, 2, 2)])
-    assert XlwingsWorkbook._epf_cell(ext, block) == "D1"
+    assert XlwingsWorkbook._epf_cell(ext, block) == ("D1", "D2")  # dressed like the NIC No. value
     inn = _Sheet({(1, 2): "EPF No.", (2, 2): "NIC No."}, formulas={(1, 7), (2, 4)}, merged=[(1, 2, 2), (2, 2, 2)])
-    assert XlwingsWorkbook._epf_cell(inn, block) == "G1"
-    assert XlwingsWorkbook._epf_cell(inn, [["Name"]]) is None
+    assert XlwingsWorkbook._epf_cell(inn, block) == ("G1", None)
+    assert XlwingsWorkbook._epf_cell(inn, [["Name"]]) == (None, None)

@@ -757,7 +757,8 @@ export const api = {
   closeCardCopies: () => call<{ closed: boolean }>("POST", "/api/timecards/copy/close"),
   printSetup: (sheet: string) => call<PrintSetupView>("GET", `/api/timecards/setup?sheet=${encodeURIComponent(sheet)}`),
   savePrintSetup: (sheet: string, page: PageSetup) => call<PrintSetupView>("POST", "/api/timecards/setup", { sheet, page }),
-  printPreview: async (sheet: string, cell: string, name: string, mode?: CardMode): Promise<Blob> => {
+  // the card as a PDF; epf: what the tool's copy got as its EPF No. (when wanted)
+  printPreview: async (sheet: string, cell: string, name: string, mode?: CardMode): Promise<{ blob: Blob; epf: { cell: string; value: string } | null }> => {
     const res = await fetch("/api/timecards/preview", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -772,7 +773,9 @@ export const api = {
       }
       throw new ApiError(res.status, String(detail));
     }
-    return res.blob();
+    const cellHdr = res.headers.get("X-Epf-Cell");
+    const epf = cellHdr === null ? null : { cell: cellHdr, value: decodeURIComponent(res.headers.get("X-Epf") ?? "") };
+    return { blob: await res.blob(), epf };
   },
   printAllCards: (parts: { workbook: string; sheet: string; cell: string; names: string[] }[], copies: number, user: string) =>
     call<PrintJob>("POST", "/api/timecards/print-all", { parts, copies, user }),

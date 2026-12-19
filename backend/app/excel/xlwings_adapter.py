@@ -648,7 +648,7 @@ class XlwingsWorkbook:
 
         src = self._sheet(sheet)
         values, _ = self.card_block(sheet)
-        epf_cell = self._com(lambda: self._epf_cell(src, values))
+        epf_cell, epf_style = self._com(lambda: self._epf_cell(src, values))
         app = self.book.app
 
         def build() -> CardCopy:
@@ -680,6 +680,14 @@ class XlwingsWorkbook:
                 dst.api.Columns(rng.Column + c - 1).ColumnWidth = src.api.Columns(rng.Column + c - 1).ColumnWidth
             for r in range(1, rng.Rows.Count + 1):
                 dst.api.Rows(rng.Row + r - 1).RowHeight = src.api.Rows(rng.Row + r - 1).RowHeight
+            if epf_cell:
+                er = int(re.search(r"\d+", epf_cell).group())
+                top = re.match(r"([A-Z]+)(\d+)(.*)", area)
+                if top and er < int(top.group(2)):  # the EPF row above the print area: print it too
+                    area = f"{top.group(1)}{er}{top.group(3)}"
+                if epf_style:  # an EPF box that never held anything: dressed like the NIC No. value
+                    dst.api.Range(epf_style).MergeArea.Copy(dst.api.Range(epf_cell))
+                    dst.api.Range(epf_cell).MergeArea.Cells(1, 1).Font.ColorIndex = 1  # black, not hidden
             d = dst.api.PageSetup
             try:
                 app.api.PrintCommunication = False
@@ -728,13 +736,20 @@ class XlwingsWorkbook:
         except WorkbookError as exc:
             raise type(exc)(f"Writing the tool's copy ({copy.area}): {exc}") from exc
         if epf is not None and copy.epf_cell:  # the top-left cell when it is merged
-            self._com(lambda: setattr(copy.dst.api.Range(copy.epf_cell).MergeArea.Cells(1, 1), "Value2", epf or None))
+            def put() -> None:
+                c = copy.dst.api.Range(copy.epf_cell).MergeArea.Cells(1, 1)
+                if epf and c.NumberFormat != "@":
+                    c.NumberFormat = "@"  # as typed: leading zeros kept, no 1.2E+04
+                c.Value2 = epf or None
+
+            self._com(put)
 
     @staticmethod
-    def _epf_cell(src: Any, values) -> str | None:
+    def _epf_cell(src: Any, values) -> tuple[str | None, str | None]:
         """Where the EPF number goes, from the cells themselves (not what they show now: a card
         showing no worker has empty cells): the first cell with a formula or a value right of the
-        "EPF No." label, else the column of the NIC No. value cell in the next rows."""
+        "EPF No." label, else the column of the NIC No. value cell in the next rows. Also the NIC
+        No. value cell in that case: the empty EPF box is given its look (font, size, alignment)."""
         from app.timecards import EPF_LABEL, NIC_LABEL, label_at
 
         def after(r: int, c: int) -> int:  # first column (from 1) right of the label's merged cells
@@ -747,14 +762,16 @@ class XlwingsWorkbook:
 
         pos = label_at(values, EPF_LABEL)
         if pos is None:
-            return None
+            return None, None
         r, c = pos
         start = after(r, c)
         col = next((x for x in range(start, start + 8) if filled(r, x)), None)
+        style = None
         if col is None and (nic := label_at(values, NIC_LABEL, (r + 1, r - 1, r + 2))):
             s = after(*nic)
             col = next((x for x in range(s, s + 6) if filled(nic[0], x)), s)
-        return f"{index_to_col(col)}{r + 1}" if col else None
+            style = f"{index_to_col(col)}{nic[0] + 1}"
+        return (f"{index_to_col(col)}{r + 1}", style) if col else (None, None)
 
     def card_copy_print(self, copy, copies: int = 1) -> None:
         app = self.book.app

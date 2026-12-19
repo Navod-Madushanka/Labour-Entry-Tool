@@ -304,6 +304,7 @@ class EntryService:
         self.started_at = dt.datetime.now().astimezone().isoformat(timespec="seconds")
         self._last_reread = float("-inf")
         self._card_copies: dict = {}  # sheet -> the tool's copy of that card (app/cardcopy.py)
+        self.last_epf: dict | None = None  # what the latest card copy got as its EPF No.
 
     @property
     def unsaved(self) -> bool:
@@ -1297,6 +1298,7 @@ class EntryService:
         want = wants_epf(sheet) if epf is None else epf
         value = self.epf_of(calling_name) if want and card.epf_cell else None
         self.workbook.card_copy_fill(card, cell, calling_name, value)
+        self.last_epf = {"wanted": want, "cell": card.epf_cell, "value": value}
         return card, not want or bool(value)
 
     def card_copy_info(self, sheet: str) -> dict:
@@ -1347,6 +1349,7 @@ class EntryService:
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "card.pdf"
+                self.last_epf = None
                 if copy:
                     card, _ = self._fill_copy(sheet, cell, calling_name, epf)
                     self.workbook.card_copy_pdf(card, path)

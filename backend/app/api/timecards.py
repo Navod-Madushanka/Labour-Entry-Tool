@@ -404,10 +404,17 @@ async def preview(body: PreviewRequest, request: Request) -> Response:
     """The card as it will print for this worker: Excel's print as a PDF."""
     if _state(request).job.running:
         raise HTTPException(409, "Cards are printing: the preview comes back when they are done.")
-    data = await run_service(
-        request, lambda s: s.timecard_preview(body.sheet, body.cell, body.name, body.tool_copy, body.epf)
-    )
-    return Response(data, media_type="application/pdf", headers={"Cache-Control": "no-store"})
+    def make(s):
+        return s.timecard_preview(body.sheet, body.cell, body.name, body.tool_copy, body.epf), s.last_epf
+
+    data, epf = await run_service(request, make)
+    headers = {"Cache-Control": "no-store"}
+    if epf and epf["wanted"]:  # what the copy got as its EPF No. (shown beside the preview)
+        from urllib.parse import quote
+
+        headers["X-Epf-Cell"] = epf["cell"] or ""
+        headers["X-Epf"] = quote(epf["value"] or "")
+    return Response(data, media_type="application/pdf", headers=headers)
 
 
 class CopyInfo(BaseModel):

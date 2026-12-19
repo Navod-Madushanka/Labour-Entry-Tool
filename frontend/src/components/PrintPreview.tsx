@@ -27,6 +27,7 @@ export function PrintPreview({ sheet, cell, names, copies: copies0, onPrint, onC
   const [copies, setCopies] = useState(copies0);
   const [idx, setIdx] = useState(0);
   const [pdf, setPdf] = useState<Blob | null>(null);
+  const [epfNow, setEpfNow] = useState<{ cell: string; value: string } | null>(null); // on this card
   const [busy, setBusy] = useState<string | null>("Opening the card…");
   const [error, setError] = useState<string | null>(null);
   const [toolCopy, setToolCopy] = useState(true);
@@ -82,9 +83,10 @@ export function PrintPreview({ sheet, cell, names, copies: copies0, onPrint, onC
             setSetup(v);
             setBusy("Making the preview…");
           }
-          const blob = await api.printPreview(sheet, cell, name, JSON.parse(modeKey));
+          const r = await api.printPreview(sheet, cell, name, JSON.parse(modeKey));
           if (n !== seq.current) return;
-          setPdf(blob);
+          setPdf(r.blob);
+          setEpfNow(r.epf);
         } catch (e) {
           if (n === seq.current) fail(e);
         } finally {
@@ -160,6 +162,17 @@ export function PrintPreview({ sheet, cell, names, copies: copies0, onPrint, onC
                       {copyInfo?.epf_cell && <span className="muted"> (in {copyInfo.epf_cell})</span>}
                     </label>
                     {copyInfo?.epf_cell === null && <span className="warn-text small">No "EPF No." label found on this card.</span>}
+                    {epfOn && epfNow && !busy && (
+                      epfNow.value ? (
+                        <span className="ok-text small" role="status">
+                          {name}: EPF No. <b>{epfNow.value}</b> written in {epfNow.cell}
+                        </span>
+                      ) : (
+                        <span className="warn-text small" role="status">
+                          {name} has no EPF No. in Labour Detail (column H): printed without it.
+                        </span>
+                      )
+                    )}
                     <span className="muted small">
                       The workbook is not changed: no formula edited, no password needed. If the copy looks wrong, choose Excel's card.
                     </span>

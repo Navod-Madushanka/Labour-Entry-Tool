@@ -72,6 +72,8 @@ const SHOTS = process.argv[2];
   console.log("External:", JSON.stringify(v));
   if (!v.copy || !v.epf) throw new Error("EPF No. on the External card");
   await dlg.getByText("EPF No. from Labour Detail").waitFor();
+  // made-up workers have no EPF No.: the preview says so for this card
+  await dlg.getByText("AAA-01 has no EPF No. in Labour Detail").waitFor({ timeout: 10000 });
   await dlg.getByRole("button", { name: "Excel's card" }).click();
   v = await last(previews.length + 1);
   console.log("Excel's card:", JSON.stringify(v));

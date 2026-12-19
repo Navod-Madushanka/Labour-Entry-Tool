@@ -1,5 +1,14 @@
 # Changelog
 
+## Time cards: the EPF No. shows on the tool's External card (19 Dec 2026)
+
+- The EPF box on the External card (D1) never held anything in Excel, so on the tool's copy it
+  could keep a blank cell's look. It now gets the NIC No. value's look (font, size, alignment,
+  merged cells, black text), and the number is written as text (leading zeros kept). If the print
+  area starts below the EPF row, the copy prints that row too.
+- Beside the preview: "INR-02: EPF No. 12345 written in D1", or "… has no EPF No. in Labour Detail
+  (column H)", for the worker shown.
+
 ## Time cards: the tool's copy works on the External card (19 Dec 2026)
 
 - **Fixed:** the preview of the External card failed with "Excel refused to change a protected
