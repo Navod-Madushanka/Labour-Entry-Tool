@@ -1,5 +1,13 @@
 # Changelog
 
+## Time cards: workers picked by the filters go in the list in order (19 Dec 2026)
+
+- **Put in the list** and **Add to the list** now put the picked workers in calling name order:
+  pick Mason and the list starts INM-01, INM-02, … (letters first, then the number counted as a
+  number, so INM-02 comes before INM-10; a medical line INM-01 M right after INM-01; plain numbers
+  like 5005, 5007 count up). Adding puts the new names, in order, after the ones already in the
+  list; names typed or loaded by hand keep their order.
+
 ## Time cards: the card check leaves out cells hidden under merged boxes (19 Dec 2026)
 
 - **Fixed:** "Check failed … C6 on the tool's copy is '', Excel's card has 'Site'". C6 is hidden

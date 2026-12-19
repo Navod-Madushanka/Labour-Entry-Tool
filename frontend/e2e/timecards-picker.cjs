@@ -46,7 +46,8 @@ const SHOTS = process.argv[2];
   if ((await count()) !== want1.length) throw new Error("count by trade and days");
   if (SHOTS) await box.screenshot({ path: SHOTS + "/timecards-picker.png" });
   await box.getByRole("button", { name: "Put in the list" }).click();
-  if (JSON.stringify(await list()) !== JSON.stringify(want1)) throw new Error("the list is those workers, Labour Detail's order");
+  const natural = (xs) => [...xs].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+  if (JSON.stringify(await list()) !== JSON.stringify(natural(want1))) throw new Error("the list is those workers, in calling name order");
 
   // add a second trade's everyone, without doubles
   await box.getByRole("button", { name: new RegExp(`^${t1} \\(`) }).click(); // off
@@ -60,6 +61,7 @@ const SHOTS = process.argv[2];
   const got = await list();
   console.log("list:", got.length, "names (", want1.length, "+", want2.length, ") | doubles:", got.length - new Set(got).size);
   if (got.length !== want1.length + want2.length || new Set(got).size !== got.length) throw new Error("added without doubles");
+  if (JSON.stringify(got.slice(want1.length)) !== JSON.stringify(natural(want2))) throw new Error("added after the others, in calling name order");
   await p.locator(".tc-list").getByText(`${got.length} time cards`).waitFor();
 
   // all trades, worked at least 1 day = everyone who worked this month

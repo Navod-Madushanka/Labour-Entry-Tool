@@ -8,6 +8,7 @@ import {
   type CardMode,
 } from "../api";
 import type { Month } from "../history";
+import { inCallingNameOrder } from "../cardOrder";
 import { PrintAllBooks } from "./PrintAllBooks";
 import { PrintPreview } from "./PrintPreview";
 
@@ -519,10 +520,12 @@ function CardPicker({ workers, days, disabled, onPick }: {
     return [...c].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [workers, medical]); // eslint-disable-line react-hooks/exhaustive-deps
   const min = Math.max(1, Math.floor(Number(minDays) || 1));
-  const picked = pool
-    .filter((w) => !trades.size || trades.has(tradeOf(w)))
-    .filter((w) => who === "all" || (days.get(w.calling_name) ?? 0) >= min)
-    .map((w) => w.calling_name);
+  const picked = inCallingNameOrder(
+    pool
+      .filter((w) => !trades.size || trades.has(tradeOf(w)))
+      .filter((w) => who === "all" || (days.get(w.calling_name) ?? 0) >= min)
+      .map((w) => w.calling_name),
+  ); // in order: INM-01, INM-02 … (src/cardOrder.ts)
   const toggle = (t: string) =>
     setTrades((s) => {
       const n = new Set(s);
