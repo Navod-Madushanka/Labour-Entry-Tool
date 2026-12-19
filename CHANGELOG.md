@@ -1,5 +1,15 @@
 # Changelog
 
+## Time cards picker: medical leave lines kept apart (19 Dec 2026)
+
+- New row in the picker: **Medical leave lines (… M, n): Leave out · Only these · Include**. A
+  medical leave line is a calling name with " M" at the end (INC-14 M), as Medical leave makes
+  them. **Leave out** is the default, so a run for a trade or for everyone who worked has no
+  medical lines; **Only these** gives just them; **Include** both.
+- The trade chips' numbers follow the choice (a trade with only medical lines left out shows 0).
+- Test: `e2e/timecards-medical.cjs` (a medical line made through Medical leave; left out, only,
+  included).
+
 ## Time cards: pick the workers by trade and days worked (19 Dec 2026)
 
 - Under "Workers to print", a picker:
