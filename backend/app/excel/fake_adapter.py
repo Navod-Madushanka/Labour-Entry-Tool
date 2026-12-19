@@ -77,6 +77,8 @@ class FakeWorkbook:
         self.grids = {d.header.sheet: grid_from_day(d, self.template) for d in snapshot.days}
         self.busy_failures = 0  # the next N write_ranges calls raise WorkbookBusyError
         self.printed: list[tuple[str, str, int]] = []
+        self.printed_on: list[str] = []  # the printer of each card printed
+        self.page_setups: dict = {}
         self.batches: list[list[RangeWrite]] = []
         self.saves = 0
         self.copies: list[Path] = []
@@ -151,6 +153,50 @@ class FakeWorkbook:
 
     def print_card(self, sheet: str, cell: str, calling_name: str, copies: int = 1) -> None:
         self.printed.append((sheet, calling_name, copies))
+        self.printed_on.append(self.printer)
+
+    # practice: a printer list, the page setup kept in memory, a drawn preview
+    printer = "Practice printer (nothing prints)"
+
+    def printers(self) -> tuple[list[str], str | None]:
+        return ["Microsoft Print to PDF", "Practice printer (nothing prints)"], self.printer
+
+    def use_printer(self, name: str) -> str | None:
+        before, self.printer = self.printer, name
+        return before
+
+    def restore_printer(self, full: str) -> None:
+        self.printer = full
+
+    def page_setup(self, sheet: str):
+        from app.printsetup import PageSetup
+
+        return self.page_setups.get(sheet) or PageSetup()
+
+    def set_page_setup(self, sheet: str, page) -> None:
+        self.page_setups[sheet] = page
+
+    def card_pdf(self, sheet: str, cell: str, calling_name: str, path: Path) -> None:
+        from app.printsetup import PAPER_POINTS, simple_pdf
+
+        page = self.page_setup(sheet)
+        w, h = PAPER_POINTS.get(page.paper or "A4", PAPER_POINTS["A4"])
+        if page.orientation == "landscape":
+            w, h = h, w
+        worker = next((x for x in self.read_master().workers if x.calling_name == calling_name), None)
+        fit = {"page": "fit to one page", "width": "fit the width"}.get(page.fit, f"{page.zoom}%")
+        lines = [
+            f"Calling name: {calling_name}",
+            f"Name: {worker.name if worker else ''}",
+            f"Trade: {worker.trade_group if worker else ''}",
+            "",
+            f"Paper: {page.paper or 'as set'} {page.orientation}, {fit}, {page.margins} margins",
+            "Black and white" if page.black_white else "Colour",
+            f"Printer: {self.printer}",
+            "",
+            "Practice copy: a stand-in for Excel's print of the card.",
+        ]
+        Path(path).write_bytes(simple_pdf(lines, w, h, title=f"TIME CARD - {sheet}"))
 
     def save(self) -> None:
         self.saves += 1

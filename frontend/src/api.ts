@@ -430,6 +430,24 @@ export interface BookCards {
   note: string | null;
 }
 
+export interface PageSetup {
+  orientation: "portrait" | "landscape";
+  paper: "A4" | "A5" | "A3" | "Letter" | "Legal" | null;
+  fit: "page" | "width" | "none";
+  zoom: number;
+  margins: "normal" | "narrow" | "wide" | "custom";
+  center_h: boolean;
+  center_v: boolean;
+  black_white: boolean;
+}
+
+export interface PrintSetupView {
+  printers: string[];
+  printer: string | null; // the one Excel prints to now
+  page: PageSetup;
+  practice: boolean;
+}
+
 export interface PrintJob {
   running: boolean;
   practice: boolean;
@@ -722,8 +740,28 @@ export const api = {
   // every open workbook and its time card sheets (Print for every open workbook)
   timecardsAll: () => call<BookCards[]>("GET", "/api/timecards/all"),
   timecardList: (file: File) => send<{ names: string[]; source: string }>("/api/timecards/list", file),
-  printCards: (sheet: string, cell: string, names: string[], copies: number, user: string) =>
-    call<PrintJob>("POST", "/api/timecards/print", { sheet, cell, names, copies, user }),
+  // printer: print to it (Excel's own printer is put back after the run); none: Excel's
+  printCards: (sheet: string, cell: string, names: string[], copies: number, user: string, printer?: string | null) =>
+    call<PrintJob>("POST", "/api/timecards/print", { sheet, cell, names, copies, user, printer: printer ?? null }),
+  printSetup: (sheet: string) => call<PrintSetupView>("GET", `/api/timecards/setup?sheet=${encodeURIComponent(sheet)}`),
+  savePrintSetup: (sheet: string, page: PageSetup) => call<PrintSetupView>("POST", "/api/timecards/setup", { sheet, page }),
+  printPreview: async (sheet: string, cell: string, name: string): Promise<Blob> => {
+    const res = await fetch("/api/timecards/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sheet, cell, name }),
+    });
+    if (!res.ok) {
+      let detail = res.statusText;
+      try {
+        detail = (await res.json()).detail ?? detail;
+      } catch {
+        /* not JSON */
+      }
+      throw new ApiError(res.status, String(detail));
+    }
+    return res.blob();
+  },
   printAllCards: (parts: { workbook: string; sheet: string; cell: string; names: string[] }[], copies: number, user: string) =>
     call<PrintJob>("POST", "/api/timecards/print-all", { parts, copies, user }),
   printJob: () => call<PrintJob>("GET", "/api/timecards/job"),

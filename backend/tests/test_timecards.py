@@ -240,3 +240,38 @@ def test_print_all_stops_and_continues_across_workbooks(small_snapshot, tmp_path
         assert job["done"] == job["total"] == 10 and job["left"] == [] and job["error"] is None
         assert [n for _, n, _ in books[a].service.workbook.printed] == first  # each card once
         assert [n for _, n, _ in books[b].service.workbook.printed] == ["INB-01", "INC-02"]
+
+
+# --- the printer, the card's page setup and the preview -----------------------------------------
+
+
+def test_print_setup_preview_and_printer(small_snapshot, tmp_path):
+    app = practice_app(small_snapshot, tmp_path)
+    sheet = "Time Card (Internal)"
+    with TestClient(app) as c:
+        v = c.get("/api/timecards/setup", params={"sheet": sheet}).json()
+        assert v["practice"] and v["printer"] == "Practice printer (nothing prints)"
+        assert "Microsoft Print to PDF" in v["printers"]
+        assert v["page"] == {"orientation": "portrait", "paper": "A4", "fit": "page", "zoom": 100,
+                             "margins": "normal", "center_h": True, "center_v": False, "black_white": False}  # fmt: skip
+        # the preview: a PDF of the card, A4 portrait
+        r = c.post("/api/timecards/preview", json={"sheet": sheet, "cell": "E8", "name": "INC-02"})
+        assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+        assert r.content.startswith(b"%PDF") and b"[0 0 595 842]" in r.content and b"INC-02" in r.content
+        # landscape A5, black and white: saved, and the preview follows
+        page = {**v["page"], "orientation": "landscape", "paper": "A5", "black_white": True}
+        v = c.post("/api/timecards/setup", json={"sheet": sheet, "page": page}).json()
+        assert v["page"]["orientation"] == "landscape" and v["page"]["paper"] == "A5"
+        r = c.post("/api/timecards/preview", json={"sheet": sheet, "cell": "E8", "name": "INC-02"})
+        assert b"[0 0 595 420]" in r.content and b"Black and white" in r.content
+        # never a day sheet; never a name not in Labour Detail
+        assert c.post("/api/timecards/setup", json={"sheet": "1", "page": page}).status_code == 422
+        assert c.post("/api/timecards/preview", json={"sheet": sheet, "cell": "E8", "name": "XYZ-99"}).status_code == 422
+        # printing to a chosen printer; Excel's own printer put back after
+        body = {"sheet": sheet, "cell": "E8", "names": ["INB-01", "INC-02"], "user": "Clerk", "printer": "Microsoft Print to PDF"}
+        c.post("/api/timecards/print", json=body)
+        job = wait_done(c)
+        fake = app.state.service.workbook
+        assert job["error"] is None and fake.printed_on == ["Microsoft Print to PDF"] * 2
+        assert fake.printer == "Practice printer (nothing prints)"
+        assert c.post("/api/timecards/print", json={**body, "printer": "Nope"}).status_code == 422

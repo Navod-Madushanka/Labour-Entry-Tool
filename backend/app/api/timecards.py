@@ -15,10 +15,12 @@ import threading
 import time
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.api.entries import EXCEL_WAIT, STUCK, busy_text, run_service
 from app.excel.adapter import WorkbookError
+from app.printsetup import PageSetup, PrintSetupView
 from app.service import EntryService, TimeCardSheet
 from app.timecards import MAX_LIST_BYTES, names_from_file
 
@@ -34,6 +36,7 @@ class PrintRequest(BaseModel):
     names: list[str] = Field(min_length=1, max_length=2000)
     copies: int = Field(1, ge=1, le=5)
     user: str = Field(min_length=1)
+    printer: str | None = None  # print to this printer (Excel's printer is put back after)
 
 
 class PrintPart(BaseModel):
@@ -49,6 +52,7 @@ class PrintAllRequest(BaseModel):
     parts: list[PrintPart] = Field(min_length=1, max_length=20)
     copies: int = Field(1, ge=1, le=5)
     user: str = Field(min_length=1)
+    printer: str | None = None
 
 
 class Job(BaseModel):
@@ -75,6 +79,7 @@ class _State:
         self.pause = threading.Event()
         self.lock = threading.Lock()
         self.left: list[_Part] = []  # what a stopped run has not printed yet (for continue)
+        self.printer: str | None = None  # the printer the run prints to (None: Excel's)
 
 
 class _Part:
@@ -166,7 +171,7 @@ async def resume(request: Request) -> Job:
 
 def _launch(request: Request, st: _State, parts: list[_Part]) -> None:
     worker = request.app.state.worker
-    threading.Thread(target=_run, args=(st, worker, parts), daemon=True).start()
+    threading.Thread(target=_run, args=(st, worker, parts, st.printer), daemon=True).start()
 
 
 @router.post("/print", response_model=Job)
@@ -182,9 +187,14 @@ async def start(body: PrintRequest, request: Request) -> Job:
             raise HTTPException(422, f"Not in Labour Detail: {', '.join(missing[:10])}")
         # a time card sheet and a single cell, never a day sheet (422 otherwise), before anything
         await run_service(request, lambda s: s._check_card_target(body.sheet, body.cell))
+        if body.printer:
+            printers, _ = await run_service(request, lambda s: s.workbook.printers())
+            if body.printer not in printers:
+                raise HTTPException(422, f"{body.printer} is not a printer on this PC.")
         st.stop.clear()
         st.pause.clear()
         parts = [_Part(None, service, body.sheet, body.cell, body.names, body.copies)]
+        st.printer = body.printer
         st.job = Job(running=True, practice=service.mode == "demo", sheet=body.sheet,
                      total=len(body.names), user=body.user)  # fmt: skip
     _launch(request, st, parts)
@@ -218,8 +228,14 @@ async def start_all(body: PrintAllRequest, request: Request) -> Job:
             if missing:
                 raise HTTPException(422, f"Not in Labour Detail of {part.workbook}: {', '.join(missing[:10])}")
             parts.append(_Part(part.workbook, service, part.sheet, part.cell, part.names, body.copies))
+        if body.printer:
+            printers, _ = await asyncio.wait_for(
+                request.app.state.get_worker().run(lambda s: s.workbook.printers(), parts[0].service), EXCEL_WAIT)
+            if body.printer not in printers:
+                raise HTTPException(422, f"{body.printer} is not a printer on this PC.")
         st.stop.clear()
         st.pause.clear()
+        st.printer = body.printer
         st.job = Job(running=True, practice=all(p.service.mode == "demo" for p in parts),
                      sheet=parts[0].sheet, workbook=parts[0].workbook, workbooks=len(parts),
                      total=sum(len(p.names) for p in parts), user=body.user)  # fmt: skip
@@ -227,11 +243,22 @@ async def start_all(body: PrintAllRequest, request: Request) -> Job:
     return st.job
 
 
-def _run(st: _State, worker, parts: list[_Part]) -> None:
+def _run(st: _State, worker, parts: list[_Part], printer: str | None = None) -> None:
     """Card after card, part after part; each part's calling name cell gets its value back once its
-    cards are done (or the run stops). What is not printed is kept for "continue"."""
+    cards are done (or the run stops). What is not printed is kept for "continue". ``printer``:
+    the cards go to it, and Excel's own printer is put back at the end."""
     job = st.job
     st.left = []
+    before = None
+    if printer:
+        try:
+            before = worker.call(parts[0].service.use_printer, printer)
+        except Exception as exc:
+            job.error = f"Could not print to {printer}: {exc}"
+            st.left = parts
+            job.left = [n for p in parts for n in p.names]
+            job.running = False
+            return
     for n, part in enumerate(parts):
         job.workbook, job.sheet = part.workbook, part.sheet
         try:
@@ -268,6 +295,11 @@ def _run(st: _State, worker, parts: list[_Part]) -> None:
             rest = _Part(part.workbook, part.service, part.sheet, part.cell, part.names[i:], part.copies)
             st.left = ([rest] if rest.names else []) + parts[n + 1:]
             break
+    if before:
+        try:
+            worker.call(parts[0].service.restore_printer, before)
+        except Exception:  # Excel keeps the one chosen
+            pass
     job.left = [name for p in st.left for name in p.names]
     job.paused = False
     st.pause.clear()
@@ -316,3 +348,40 @@ async def all_books(request: Request) -> list[BookCards]:
         except (WorkbookError, KeyError, ValueError) as exc:
             out.append(BookCards(workbook=name, note=f"Could not be read: {exc}"))
     return out
+
+
+
+# --- the printer, the card's page setup and the preview (app/printsetup.py) ----------------------
+
+
+@router.get("/setup", response_model=PrintSetupView)
+async def print_setup(request: Request, sheet: str = Query(...)) -> PrintSetupView:
+    return await run_service(request, lambda s: s.print_setup(sheet))
+
+
+class SetupRequest(BaseModel):
+    sheet: str
+    page: PageSetup
+
+
+@router.post("/setup", response_model=PrintSetupView)
+async def set_print_setup(body: SetupRequest, request: Request) -> PrintSetupView:
+    """The card's page setup, saved in the workbook (Excel prints the same from Excel)."""
+    if _state(request).job.running:
+        raise HTTPException(409, "Cards are printing: wait until they are done.")
+    return await run_service(request, lambda s: s.set_print_setup(body.sheet, body.page))
+
+
+class PreviewRequest(BaseModel):
+    sheet: str
+    cell: str
+    name: str
+
+
+@router.post("/preview")
+async def preview(body: PreviewRequest, request: Request) -> Response:
+    """The card as it will print for this worker: Excel's print as a PDF."""
+    if _state(request).job.running:
+        raise HTTPException(409, "Cards are printing: the preview comes back when they are done.")
+    data = await run_service(request, lambda s: s.timecard_preview(body.sheet, body.cell, body.name))
+    return Response(data, media_type="application/pdf", headers={"Cache-Control": "no-store"})

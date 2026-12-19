@@ -1267,6 +1267,53 @@ class EntryService:
             raise KeyError(f"{calling_name} is not in Labour Detail.")
         self.workbook.print_card(sheet, cell, calling_name, copies)
 
+    # --- the printer and the card's page setup, and the preview (app/printsetup.py) ---
+
+    def print_setup(self, sheet: str):
+        from app.printsetup import PrintSetupView
+
+        self._check_card_target(sheet, "A1")
+        printers, current = self.workbook.printers()
+        return PrintSetupView(printers=printers, printer=current, page=self.workbook.page_setup(sheet),
+                              practice=self.mode == "demo")  # fmt: skip
+
+    def set_print_setup(self, sheet: str, page):
+        """The time card sheet's page setup (saved in the workbook, as Excel's Page Layout)."""
+        self._check_card_target(sheet, "A1")
+        self.workbook.set_page_setup(sheet, page)
+        return self.print_setup(sheet)
+
+    def timecard_preview(self, sheet: str, cell: str, calling_name: str) -> bytes:
+        """The card as it will print for this worker, as a PDF; the calling name cell is put back."""
+        import tempfile
+
+        self._check_card_target(sheet, cell)
+        if calling_name not in {w.calling_name for w in self.master().workers}:
+            raise KeyError(f"{calling_name} is not in Labour Detail.")
+        original = self.timecard_cell(sheet, cell)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "card.pdf"
+                self.workbook.card_pdf(sheet, cell, calling_name, path)
+                if not path.exists():
+                    raise WorkbookError("Excel did not make the preview.")
+                return path.read_bytes()
+        finally:
+            self.restore_timecard_cell(sheet, cell, original)
+
+    def use_printer(self, name: str) -> str | None:
+        """Print to this printer (one installed on this PC); returns the one before, to put back."""
+        printers, current = self.workbook.printers()
+        if name == current:
+            return None
+        if name not in printers:
+            raise ValueError(f"{name} is not a printer on this PC.")
+        return self.workbook.use_printer(name)
+
+    def restore_printer(self, before: str | None) -> None:
+        if before:
+            self.workbook.restore_printer(before)
+
     def timecard_cell(self, sheet: str, cell: str) -> CellValue:
         self._check_card_target(sheet, cell)
         if self.mode == "demo":

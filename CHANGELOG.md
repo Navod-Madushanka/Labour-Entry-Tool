@@ -1,5 +1,30 @@
 # Changelog
 
+## Time cards: print preview and printer settings (19 Dec 2026)
+
+- **Print time cards** now opens a preview first: the card as it will come out of the printer,
+  for a worker of the list (◀ ▶ steps through them), large, beside the settings:
+  - **Printer** (the printers installed on this PC; Excel's own printer is put back after the
+    run) and **Copies of each**;
+  - **Paper** (A4, A5, A3, Letter, Legal) and **Portrait / Landscape**;
+  - **Size on the page**: fit the card on one page, fit the width, or a percentage;
+  - **Margins** (normal, narrow, wide), centre across / down the page, **Black and white**.
+  A change updates the preview by itself a moment later (a few quick changes make one preview),
+  and is saved as the time card sheet's page setup in the workbook, so Excel prints the same.
+  Printing on both sides and the paper tray are not reachable through Excel: the printer's own
+  settings.
+- The preview is **Excel's own print of the card** as a PDF, with that worker's calling name in
+  it (the cell is put back after); the page draws it itself (PDF.js, loaded only with the
+  preview), so it shows even where the browser would download a PDF. Practice copies show a
+  drawn stand-in with the settings, so the flow can be tried.
+- The page setup is applied in one go (Excel's PrintCommunication off while it is set): some
+  printer drivers are slow when asked after every single setting.
+- An unknown printer is refused before anything prints. The .mjs file type is registered for
+  the page's files (Windows may not know it).
+- Tests: `test_timecards.py` (setup read and saved, preview PDF following the settings, printing
+  to a chosen printer and Excel's put back), `e2e/print-preview.cjs`; `e2e/timecards-pause.cjs`
+  goes through the preview.
+
 ## Time cards picker: medical leave lines kept apart (19 Dec 2026)
 
 - New row in the picker: **Medical leave lines (… M, n): Leave out · Only these · Include**. A

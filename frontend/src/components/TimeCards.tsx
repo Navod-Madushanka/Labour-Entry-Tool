@@ -8,6 +8,7 @@ import {
 } from "../api";
 import type { Month } from "../history";
 import { PrintAllBooks } from "./PrintAllBooks";
+import { PrintPreview } from "./PrintPreview";
 
 const norm = (v: unknown) =>
   String(v ?? "")
@@ -134,18 +135,18 @@ export function TimeCards({ master, month, user }: Props) {
     return n;
   }, [month]);
 
-  const print = async () => {
+  // Print: the preview first (the card as it will print, the printer and page setup beside it)
+  const [previewing, setPreviewing] = useState(false);
+  const print = () => {
     if (!names.length || !sheet || !cell) return;
-    if (
-      !window.confirm(
-        `Print ${names.length} time card${names.length === 1 ? "" : "s"} from "${sheet}"${copies > 1 ? `, ${copies} copies each` : ""}?\n\n` +
-          "Excel prints with the print area, page setup and printer set in Excel. Check them before you start.",
-      )
-    )
-      return;
     setError(null);
+    setPreviewing(true);
+  };
+  const startPrint = async (printer: string | null, n: number) => {
+    setPreviewing(false);
+    setCopies(n);
     try {
-      setJob(await api.printCards(sheet, cell, names, copies, user));
+      setJob(await api.printCards(sheet, cell, names, n, user, printer));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -473,6 +474,9 @@ export function TimeCards({ master, month, user }: Props) {
           </>
         )}
       </div>
+      {previewing && sheet && cell && (
+        <PrintPreview sheet={sheet} cell={cell} names={names} copies={copies} onPrint={startPrint} onClose={() => setPreviewing(false)} />
+      )}
     </section>
   );
 }

@@ -512,6 +512,126 @@ class XlwingsWorkbook:
             ) from exc
         self._wait_ready(app, wait)
 
+    # --- the printer and the time card's page setup (app/printsetup.py) ---
+
+    def printers(self) -> tuple[list[str], str | None]:
+        """The printers installed on this PC, and the one Excel prints to now (without its port)."""
+        import re as _re
+
+        names: list[str] = []
+        try:
+            import win32print  # pywin32, with xlwings
+
+            flags = win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS
+            names = [p[2] for p in win32print.EnumPrinters(flags, None, 1)]
+        except Exception:  # not Windows, or the spooler did not answer: Excel's printer only
+            names = []
+        current = None
+        try:
+            full = self._com(lambda: self.book.app.api.ActivePrinter)
+            current = _re.sub(r" on [^ ]+:$", "", str(full)) if full else None
+        except WorkbookError:
+            current = None
+        if current and current not in names:
+            names.append(current)
+        return sorted(set(names), key=str.casefold), current
+
+    def use_printer(self, name: str) -> str | None:
+        """Excel prints to ``name`` from now on; returns the printer it used before (to put back)."""
+        api = self.book.app.api
+        before = self._com(lambda: api.ActivePrinter)
+
+        def try_set(full: str) -> bool:
+            try:
+                api.ActivePrinter = full
+                return True
+            except Exception:
+                return False
+
+        # Excel wants "<printer> on NeXX:" (the port it gave that printer): found by trying
+        if not try_set(name) and not any(try_set(f"{name} on Ne{k:02d}:") for k in range(100)):
+            raise WorkbookError(
+                f"Excel would not print to {name}. Choose it once in Excel (File > Print), then "
+                "try again here."
+            )
+        return str(before) if before else None
+
+    def restore_printer(self, full: str) -> None:
+        api = self.book.app.api
+        try:
+            api.ActivePrinter = full
+        except Exception:  # gone meanwhile: Excel keeps the one chosen
+            pass
+
+    def page_setup(self, sheet: str):
+        from app.printsetup import ORIENTATION, PAPER, PageSetup, margins_of
+
+        ps = self._sheet(sheet).api.PageSetup
+
+        def read() -> PageSetup:
+            zoom = ps.Zoom
+            if isinstance(zoom, (int, float)) and not isinstance(zoom, bool) and zoom:
+                fit, pct = "none", int(zoom)
+            else:
+                tall = ps.FitToPagesTall
+                fit, pct = ("page" if tall == 1 else "width"), 100
+            paper = next((k for k, v in PAPER.items() if v == ps.PaperSize), None)
+            orient = next((k for k, v in ORIENTATION.items() if v == ps.Orientation), "portrait")
+            return PageSetup(orientation=orient, paper=paper, fit=fit, zoom=max(10, min(400, pct)),
+                             margins=margins_of(float(ps.LeftMargin) / 72), center_h=bool(ps.CenterHorizontally),
+                             center_v=bool(ps.CenterVertically), black_white=bool(ps.BlackAndWhite))  # fmt: skip
+
+        return self._com(read)
+
+    def set_page_setup(self, sheet: str, page) -> None:
+        """The card's page setup, saved in the workbook. All in one go: with PrintCommunication
+        off Excel does not ask the printer driver after every single setting (slow on some)."""
+        from app.printsetup import MARGINS, ORIENTATION, PAPER
+
+        app = self.book.app.api
+        ps = self._sheet(sheet).api.PageSetup
+
+        def apply() -> None:
+            try:
+                app.PrintCommunication = False
+            except Exception:  # an old Excel: one by one
+                pass
+            try:
+                ps.Orientation = ORIENTATION[page.orientation]
+                if page.paper:
+                    ps.PaperSize = PAPER[page.paper]
+                if page.fit == "none":
+                    ps.Zoom = page.zoom
+                else:
+                    ps.Zoom = False
+                    ps.FitToPagesWide = 1
+                    ps.FitToPagesTall = 1 if page.fit == "page" else False
+                if page.margins in MARGINS:
+                    lr, tb, hf = (app.InchesToPoints(x) for x in MARGINS[page.margins])
+                    ps.LeftMargin = ps.RightMargin = lr
+                    ps.TopMargin = ps.BottomMargin = tb
+                    ps.HeaderMargin = ps.FooterMargin = hf
+                ps.CenterHorizontally = page.center_h
+                ps.CenterVertically = page.center_v
+                ps.BlackAndWhite = page.black_white
+            finally:
+                try:
+                    app.PrintCommunication = True
+                except Exception:
+                    pass
+
+        self._com(apply, timeout=max(self.busy_timeout, 30.0), transient=False)
+
+    def card_pdf(self, sheet: str, cell: str, calling_name: str, path: Path) -> None:
+        """The card as it will print, with this calling name: Excel's own print, as a PDF."""
+        sht = self._sheet(sheet)
+        self._com(lambda: setattr(sht.range(cell), "value", calling_name))
+        app = self.book.app
+        self._com(app.calculate)
+        # ExportAsFixedFormat(Type=PDF, Filename, Quality=standard, IncludeDocProperties, IgnorePrintAreas=False)
+        self._com(lambda: sht.api.ExportAsFixedFormat(0, str(Path(path).resolve()), 0, True, False),
+                  timeout=max(self.busy_timeout, 60.0), transient=False)  # fmt: skip
+
     def _wait_ready(self, app: Any, timeout: float) -> None:
         """After PrintOut Excel goes on spooling (its "Printing…" box) and turns calls away: wait
         until it is ready again, so the next card or entry does not find it busy."""

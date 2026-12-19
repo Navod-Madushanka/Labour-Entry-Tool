@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import mimetypes
 import os
-
 import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -66,6 +66,11 @@ def excel_worker() -> ExcelWorker:
 
         return ExcelWorker(init=com_init, cleanup=com_uninit)
     return ExcelWorker()
+
+
+# The page's scripts include an ES module (.mjs, the PDF preview's renderer). Windows' own list of
+# file types may not know .mjs, and a browser refuses a module sent as "application/octet-stream".
+mimetypes.add_type("text/javascript", ".mjs")
 
 
 class AppFiles(StaticFiles):

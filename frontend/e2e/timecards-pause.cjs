@@ -16,6 +16,10 @@ const out = process.argv[2] || ".";
   await p.locator("#tc-names").fill("AAA-001 to AAA-040");
   const job = async () => (await p.request.get(BASE + "api/timecards/job")).json();
   await p.getByRole("button", { name: /Print 40 time cards/ }).click();
+  // the preview first; its own Print button starts the run
+  const pv = p.getByRole("dialog", { name: "Print preview" });
+  await pv.waitFor();
+  await pv.getByRole("button", { name: /^🖨 Print 40 time cards/ }).click();
   await p.waitForFunction(() => /Printing|Going through/.test(document.querySelector(".tc-progress")?.textContent ?? ""));
   await p.getByRole("button", { name: "⏸ Pause" }).click();
   await p.waitForSelector("text=⏸ Paused after");
