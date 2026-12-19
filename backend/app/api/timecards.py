@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from app.api.entries import EXCEL_WAIT, STUCK, busy_text, run_service
 from app.excel.adapter import WorkbookError
-from app.service import EntryService, EpfFixed, TimeCardSheet
+from app.service import EntryService, TimeCardSheet
 from app.timecards import MAX_LIST_BYTES, names_from_file
 
 router = APIRouter(prefix="/api/timecards")
@@ -95,25 +95,6 @@ def _state(request: Request) -> _State:
 @router.get("", response_model=list[TimeCardSheet])
 async def sheets(request: Request) -> list[TimeCardSheet]:
     return await run_service(request, lambda s: s.timecard_sheets())
-
-
-class EpfRequest(BaseModel):
-    sheet: str
-    cell: str  # the card's calling name cell (the lookup's key)
-    undo: EpfFixed | None = None  # put back what the fix replaced
-
-
-@router.post("/epf", response_model=EpfFixed | None)
-async def fix_epf(body: EpfRequest, request: Request) -> EpfFixed | None:
-    """The card's EPF No. looked up from Labour Detail (one cell of that one card sheet), or that
-    cell put back as it was (undo)."""
-    if _state(request).job.running:
-        raise HTTPException(409, "Cards are printing: wait until they are done.")
-    if body.undo is not None:
-        u = body.undo
-        await run_service(request, lambda s: s.undo_timecard_epf(body.sheet, body.cell, u.cell, u.before))
-        return None
-    return await run_service(request, lambda s: s.fix_timecard_epf(body.sheet, body.cell))
 
 
 class NameList(BaseModel):
@@ -295,32 +276,14 @@ def _run(st: _State, worker, parts: list[_Part]) -> None:
 
 
 
-# --- the EPF No. on the cards of every open workbook ---------------------------------------------
+# --- the time card sheets of every open workbook (Print for every open workbook) -------------------
 
 
 class BookCards(BaseModel):
     workbook: str
     practice: bool = False
     sheets: list[TimeCardSheet] = Field(default_factory=list)
-    note: str | None = None  # why it could not be checked
-
-
-class EpfAllItem(BaseModel):
-    workbook: str
-    sheet: str
-    cell: str  # the card's calling name cell
-    undo: EpfFixed | None = None  # put back what the fix replaced
-
-
-class EpfAllRequest(BaseModel):
-    items: list[EpfAllItem] = Field(min_length=1, max_length=200)
-
-
-class EpfAllResult(BaseModel):
-    workbook: str
-    sheet: str
-    fixed: EpfFixed | None = None
-    error: str | None = None
+    note: str | None = None  # why its cards could not be listed
 
 
 async def _on_book(request: Request, book, fn, *args):
@@ -334,17 +297,17 @@ async def _on_book(request: Request, book, fn, *args):
         raise HTTPException(504, busy_text(EXCEL_WAIT)) from exc
 
 
-@router.get("/epf/all", response_model=list[BookCards])
-async def epf_all(request: Request) -> list[BookCards]:
-    """Every workbook open in the tool, its time card sheets and their EPF No. check."""
+@router.get("/all", response_model=list[BookCards])
+async def all_books(request: Request) -> list[BookCards]:
+    """Every workbook open in the tool and its time card sheets (with the calling name cell)."""
     out = []
     for name, book in request.app.state.session.books.items():
         if book.service is None:
             out.append(BookCards(workbook=name, note="Not connected yet: open it in the tool first."))
             continue
-        if book.service.mode == "demo":  # its cards listed (to print in practice), not checked
+        if book.service.mode == "demo":  # practice: printed as practice (nothing prints)
             cards = await _on_book(request, book, lambda s: s.timecard_sheets())
-            out.append(BookCards(workbook=name, practice=True, sheets=cards, note="Practice copy: not checked."))
+            out.append(BookCards(workbook=name, practice=True, sheets=cards))
             continue
         try:
             cards = await _on_book(request, book, lambda s: s.timecard_sheets())
@@ -352,36 +315,4 @@ async def epf_all(request: Request) -> list[BookCards]:
                                  note=None if cards else "No time card sheet."))  # fmt: skip
         except (WorkbookError, KeyError, ValueError) as exc:
             out.append(BookCards(workbook=name, note=f"Could not be read: {exc}"))
-    return out
-
-
-@router.post("/epf/all", response_model=list[EpfAllResult])
-async def epf_fix_all(body: EpfAllRequest, request: Request) -> list[EpfAllResult]:
-    """Fix (or undo) the EPF No. of the cards listed, each in its own workbook: one cell of each
-    card, one card after another; a card that fails is reported and the others go on."""
-    if _state(request).job.running:
-        raise HTTPException(409, "Cards are printing: wait until they are done.")
-    books = request.app.state.session.books
-    out = []
-    for it in body.items:
-        book = books.get(it.workbook)
-        if book is None or book.service is None:
-            out.append(EpfAllResult(workbook=it.workbook, sheet=it.sheet, error="Not open in the tool."))
-            continue
-        try:
-            if it.undo is not None:
-                u = it.undo
-                await _on_book(request, book, lambda s: s.undo_timecard_epf(it.sheet, it.cell, u.cell, u.before))
-                out.append(EpfAllResult(workbook=it.workbook, sheet=it.sheet))
-            else:
-                fixed = await _on_book(request, book, lambda s: s.fix_timecard_epf(it.sheet, it.cell))
-                out.append(EpfAllResult(workbook=it.workbook, sheet=it.sheet, fixed=fixed))
-        except (WorkbookError, KeyError, ValueError) as exc:
-            log.warning("EPF fix %s · %s: %s", it.workbook, it.sheet, exc)
-            out.append(EpfAllResult(workbook=it.workbook, sheet=it.sheet, error=str(exc)))
-        except HTTPException:
-            raise
-        except Exception as exc:  # never a silent failure: said on the page and in the log
-            log.exception("EPF fix %s · %s", it.workbook, it.sheet)
-            out.append(EpfAllResult(workbook=it.workbook, sheet=it.sheet, error=f"Excel error: {exc}"))
     return out

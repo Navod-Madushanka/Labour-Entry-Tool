@@ -1,7 +1,7 @@
 // Print time cards for every workbook open in the tool in one run: for each workbook, its card
 // sheet (and the calling name cell found on it) and everyone who worked this month in it; one
 // workbook after the other, each card from its own workbook. Pause, stop and continue work across
-// them (the run on the server). A card whose EPF No. is not looked up is pointed out first.
+// them (the run on the server).
 import { useState } from "react";
 import { api, type BookCards, type Master, type PrintJob } from "../api";
 import type { Month } from "../history";
@@ -40,7 +40,7 @@ export function PrintAllBooks({ master, month, copies, user, running, onStarted 
     setBusy("Reading every open workbook's time cards and who worked…");
     setError(null);
     try {
-      const books = await api.epfAll();
+      const books = await api.timecardsAll();
       const others = books.filter((b) => b.workbook !== master.workbook).map((b) => b.workbook);
       const combined = others.length ? await api.combined(others) : { books: [], notes: [] };
       const worked = new Map<string, string[]>([[master.workbook, workedIn(master, month)]]);
@@ -70,15 +70,11 @@ export function PrintAllBooks({ master, month, copies, user, running, onStarted 
   const set = (i: number, patch: Partial<Row>) => setRows((r) => r && r.map((x, n) => (n === i ? { ...x, ...patch } : x)));
   const chosen = (rows ?? []).filter((r) => r.on && r.sheet && r.names.length);
   const total = chosen.reduce((s, r) => s + r.names.length, 0);
-  const epfWrong = chosen.filter((r) => {
-    const e = r.sheets.find((s) => s.sheet === r.sheet)?.epf;
-    return e && !e.ok;
-  });
+
 
   const print = async () => {
     const lines = chosen.map((r) => `${bookLabel(r.workbook)}: ${r.names.length} from "${r.sheet}"${r.practice ? " (practice, nothing prints)" : ""}`);
-    const warn = epfWrong.length ? `\n\nThe EPF No. on ${epfWrong.map((r) => `${bookLabel(r.workbook)} · ${r.sheet}`).join(", ")} is not looked up from Labour Detail: fix it first (above) or it prints wrong.` : "";
-    if (!window.confirm(`Print ${total} time card${total === 1 ? "" : "s"}${copies > 1 ? `, ${copies} copies each` : ""}, one workbook after the other?\n\n${lines.join("\n")}${warn}\n\nExcel prints with each card's print area, page setup and printer. Check them before you start.`)) return;
+    if (!window.confirm(`Print ${total} time card${total === 1 ? "" : "s"}${copies > 1 ? `, ${copies} copies each` : ""}, one workbook after the other?\n\n${lines.join("\n")}\n\nExcel prints with each card's print area, page setup and printer. Check them before you start.`)) return;
     setError(null);
     try {
       const parts = chosen.map((r) => ({ workbook: r.workbook, sheet: r.sheet, cell: r.sheets.find((s) => s.sheet === r.sheet)!.cell!, names: r.names }));
@@ -121,7 +117,6 @@ export function PrintAllBooks({ master, month, copies, user, running, onStarted 
               </thead>
               <tbody>
                 {rows.map((r, i) => {
-                  const epf = r.sheets.find((s) => s.sheet === r.sheet)?.epf;
                   return (
                     <tr key={r.workbook} className={r.on ? "" : "muted"}>
                       <td>
@@ -152,8 +147,6 @@ export function PrintAllBooks({ master, month, copies, user, running, onStarted 
                       <td className="small">
                         {r.note ? (
                           <span className="muted">{r.note}</span>
-                        ) : epf && !epf.ok ? (
-                          <span className="warn-text">⚠ EPF No. not from Labour Detail: fix it above first</span>
                         ) : null}
                       </td>
                     </tr>
@@ -168,7 +161,6 @@ export function PrintAllBooks({ master, month, copies, user, running, onStarted 
               Print {total} time card{total === 1 ? "" : "s"} from {chosen.length} workbook{chosen.length === 1 ? "" : "s"}
               {copies > 1 ? ` (${total * copies} pages)` : ""}
             </button>
-            {epfWrong.length > 0 && <span className="warn-text small">{epfWrong.length} card{epfWrong.length === 1 ? "" : "s"} would print a wrong EPF No.</span>}
           </div>
         </>
       )}

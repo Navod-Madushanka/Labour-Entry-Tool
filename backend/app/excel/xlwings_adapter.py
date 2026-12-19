@@ -480,13 +480,6 @@ class XlwingsWorkbook:
         sht = self._sheet(sheet)
         self._com(lambda: setattr(sht.range(cell), "value", value))
 
-    def set_formula(self, sheet: str, cell: str, formula: str | None) -> str | None:
-        """One cell's formula (None: cleared); returns the formula Excel holds afterwards."""
-        sht = self._sheet(sheet)
-        self._com(lambda: setattr(sht.range(cell), "formula", formula or ""))
-        now = self._com(lambda: sht.range(cell).formula)
-        return now or None
-
     def print_card(self, sheet: str, cell: str, calling_name: str, copies: int = 1) -> None:
         """Calling name in, Excel recalculates the card, the sheet prints with its own page setup
         on Excel's current printer (no print dialog)."""

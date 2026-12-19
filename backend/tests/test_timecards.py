@@ -8,7 +8,7 @@ from app.api import setup as setup_api
 from app.config import Config
 from app.excel.fake_adapter import save_snapshot
 from app.main import create_app
-from app.timecards import find_epf_cell, find_input_cell, time_card_sheets
+from app.timecards import find_input_cell, time_card_sheets
 
 
 def grid(rows: int, cols: int, cells: dict[str, object]) -> list[list[object]]:
@@ -63,7 +63,7 @@ def test_print_job_in_practice_mode(small_snapshot, tmp_path, monkeypatch):
     with TestClient(app) as c:
         sheets = c.get("/api/timecards").json()
         assert sheets[0] == {"sheet": "Time Card (Internal)", "cell": "E8", "current": None,
-                             "practice": True, "note": None, "epf": None}  # fmt: skip
+                             "practice": True, "note": None}  # fmt: skip
         body = {"sheet": "Time Card (Internal)", "cell": "E8", "names": ["INB-01", "INC-02"],
                 "user": "Clerk"}  # fmt: skip
         job = c.post("/api/timecards/print", json=body).json()
@@ -183,148 +183,6 @@ def test_names_from_csv_and_errors():
         names_from_file("list.xls", b"x", KNOWN)
 
 
-# --- the card's EPF No. (seen: Internal had =E8, the calling name; External had no formula) ------
-
-LOOKUP = "=IFERROR(VLOOKUP($E$8,'Labour Detail'!$A$3:$H$502,8,0),\"\")"
-
-
-def test_epf_cell_found_and_checked():
-    internal = grid(10, 10, {"B1": "EPF No.", "G1": "=E8", "B2": "NIC No.", "D2": "=x",
-                             "B8": "Calling Name", "E8": "AAA-01"})  # fmt: skip
-    vals = grid(10, 10, {"B1": "EPF No.", "G1": "AAA-01", "B2": "NIC No.", "D2": "N",
-                         "B8": "Calling Name", "E8": "AAA-01"})  # fmt: skip
-    e = find_epf_cell(vals, internal, "E8", "Labour Detail", "H", (3, 502))
-    assert e == {"cell": "G1", "now": "=E8", "ok": False, "fix": LOOKUP}
-    # External: nothing beside the label: the column of the NIC No. value
-    ext = grid(10, 10, {"B1": "EPF No.", "B2": "NIC No.", "D2": "=x", "B8": "Calling Name"})
-    e = find_epf_cell(ext, ext, "D8", "Labour Detail", "H", (3, 502))
-    assert e["cell"] == "D1" and e["now"] is None and not e["ok"] and "$D$8" in e["fix"]
-    # already looked up (any spacing): fine, nothing to fix
-    good = grid(10, 10, {"B1": "EPF No.", "G1": LOOKUP.replace(",", ", "), "B8": "Calling Name"})
-    assert find_epf_cell(good, good, "E8", "Labour Detail", "H", (3, 502))["ok"] is True
-    # a number typed in by hand does not change with the worker: not fine
-    typed = grid(10, 10, {"B1": "EPF No:", "G1": 1234, "B8": "Calling Name"})
-    assert find_epf_cell(typed, typed, "E8", "Labour Detail", "H", (3, 502))["ok"] is False
-    # no "EPF No." label: nothing to check
-    assert find_epf_cell(grid(5, 5, {"B1": "Name"}), grid(5, 5, {}), "E8", "Labour Detail", "H", (3, 502)) is None
-
-
-def test_epf_fixed_on_that_card_only_and_undone(small_snapshot, tmp_path):
-    from app.audit.backups import BackupManager
-    from app.audit.store import AuditStore
-    from app.excel.fake_adapter import FakeWorkbook
-    from app.service import EntryService
-
-    fake = FakeWorkbook(small_snapshot)
-    cards = {  # made-up cards as in the workbook seen: (formulas by cell)
-        "Time Card (Internal)": {"B1": "EPF No.", "G1": "=E8", "B2": "NIC No.", "D2": "=x",
-                                 "B8": "Calling Name", "E8": "AAA-01"},
-        "Time Card (External)": {"B1": "EPF No.", "B2": "NIC No.", "D2": "=x", "B8": "Calling Name"},
-        "Time Card (Other)": {"B1": "EPF No.", "G1": LOOKUP, "B8": "Calling Name"},
-    }  # fmt: skip
-    writes = []
-    fake.all_sheet_names = lambda: ["Labour Detail", "1", *cards]
-    fake.card_block = lambda s: (grid(10, 10, cards[s]), grid(10, 10, cards[s]))
-    fake.calling_name_cell = lambda s: (find_input_cell(*fake.card_block(s)) or "D8", None)
-
-    def set_formula(sheet, cell, formula):
-        writes.append((sheet, cell, formula))
-        if formula:
-            cards[sheet][cell] = formula
-        else:
-            cards[sheet].pop(cell, None)
-        return formula or None
-
-    fake.set_formula = set_formula
-    cfg = Config(month="2026-10")
-    app = create_app(cfg, service_factory=lambda c: EntryService(lambda: fake, c, AuditStore(), BackupManager(tmp_path / "b")))
-    with TestClient(app) as c:
-        listed = {s["sheet"]: s for s in c.get("/api/timecards").json()}
-        assert listed["Time Card (Internal)"]["epf"] == {"cell": "G1", "now": "=E8", "ok": False, "fix": LOOKUP}
-        assert listed["Time Card (External)"]["epf"]["cell"] == "D1"
-        assert listed["Time Card (Other)"]["epf"]["ok"] is True
-        r = c.post("/api/timecards/epf", json={"sheet": "Time Card (Internal)", "cell": "E8"}).json()
-        assert r == {"sheet": "Time Card (Internal)", "cell": "G1", "before": "=E8", "now": LOOKUP}
-        assert writes == [("Time Card (Internal)", "G1", LOOKUP)]  # one cell of that card, nothing else
-        assert c.get("/api/timecards").json()[0]["epf"]["ok"] is True
-        # a card that is fine is not written to
-        c.post("/api/timecards/epf", json={"sheet": "Time Card (Other)", "cell": "E8"})
-        assert len(writes) == 1
-        # undo: back as it was
-        c.post("/api/timecards/epf", json={"sheet": "Time Card (Internal)", "cell": "E8", "undo": r})
-        assert cards["Time Card (Internal)"]["G1"] == "=E8"
-        # never a day sheet, never another cell
-        assert c.post("/api/timecards/epf", json={"sheet": "1", "cell": "E8"}).status_code == 422
-        bad = {**r, "cell": "A1"}
-        assert c.post("/api/timecards/epf", json={"sheet": "Time Card (Internal)", "cell": "E8", "undo": bad}).status_code == 422
-
-
-def _card_book(small_snapshot, cards, writes):
-    """A live workbook (stand-in) whose time cards are ``cards`` (formulas by cell)."""
-    from app.excel.fake_adapter import FakeWorkbook
-
-    fake = FakeWorkbook(small_snapshot)
-    fake.all_sheet_names = lambda: ["Labour Detail", "1", *cards]
-    fake.card_block = lambda s: (grid(10, 10, cards[s]), grid(10, 10, cards[s]))
-    fake.calling_name_cell = lambda s: (find_input_cell(*fake.card_block(s)) or "D8", None)
-
-    def set_formula(sheet, cell, formula):
-        writes.append((id(cards), sheet, cell, formula))
-        if formula:
-            cards[sheet][cell] = formula
-        else:
-            cards[sheet].pop(cell, None)
-        return formula or None
-
-    fake.set_formula = set_formula
-    return fake
-
-
-def test_epf_checked_and_fixed_in_every_open_workbook(small_snapshot, tmp_path):
-    from app.api.setup import Book
-    from app.audit.backups import BackupManager
-    from app.audit.store import AuditStore
-    from app.service import EntryService
-
-    writes = []
-    company = {  # like the workbook seen: both cards wrong
-        "Time Card (Internal)": {"B1": "EPF No.", "G1": "=E8", "B2": "NIC No.", "D2": "=x",
-                                 "B8": "Calling Name", "E8": "AAA-01"},
-        "Time Card (External)": {"B1": "EPF No.", "B2": "NIC No.", "D2": "=x", "B8": "Calling Name"},
-    }  # fmt: skip
-    supply = {"Time Card (Internal)": {"B1": "EPF No.", "G1": LOOKUP, "B8": "Calling Name"}}  # right
-    cfg = Config(month="2026-10")
-
-    def service(cards):
-        fake = _card_book(small_snapshot, cards, writes)
-        return EntryService(lambda: fake, cfg, AuditStore(), BackupManager(tmp_path / "b"))
-
-    app = create_app(cfg)
-    with TestClient(app) as c:
-        books = app.state.session.books
-        books["Company.xlsb"] = Book("Company.xlsb", None, "live", service(company))
-        books["Supply.xlsb"] = Book("Supply.xlsb", None, "live", service(supply))
-        listed = {b["workbook"]: b for b in c.get("/api/timecards/epf/all").json()}
-        comp = {s["sheet"]: s["epf"] for s in listed["Company.xlsb"]["sheets"]}
-        assert comp["Time Card (Internal)"]["ok"] is False and comp["Time Card (External)"]["cell"] == "D1"
-        assert listed["Supply.xlsb"]["sheets"][0]["epf"]["ok"] is True
-        # fix every flagged card, each in its own workbook
-        items = [{"workbook": "Company.xlsb", "sheet": "Time Card (Internal)", "cell": "E8"},
-                 {"workbook": "Company.xlsb", "sheet": "Time Card (External)", "cell": "D8"},
-                 {"workbook": "Gone.xlsb", "sheet": "Time Card (Internal)", "cell": "E8"}]  # fmt: skip
-        res = c.post("/api/timecards/epf/all", json={"items": items}).json()
-        assert [r["fixed"]["cell"] if r["fixed"] else r["error"] for r in res] == ["G1", "D1", "Not open in the tool."]
-        assert company["Time Card (External)"]["D1"] == LOOKUP.replace("$E$8", "$D$8")
-        assert [w[1:3] for w in writes] == [("Time Card (Internal)", "G1"), ("Time Card (External)", "D1")]
-        assert all(w[0] == id(company) for w in writes)  # Supply's card (right already) untouched
-        listed = {b["workbook"]: b for b in c.get("/api/timecards/epf/all").json()}
-        assert all(s["epf"]["ok"] for b in listed.values() for s in b["sheets"])
-        # undo all: back as they were
-        undo = [{**i, "undo": r["fixed"]} for i, r in zip(items[:2], res[:2], strict=True)]
-        assert all(r["error"] is None for r in c.post("/api/timecards/epf/all", json={"items": undo}).json())
-        assert company["Time Card (Internal)"]["G1"] == "=E8" and "D1" not in company["Time Card (External)"]
-
-
 # --- one run over every open workbook ---------------------------------------------------------
 
 
@@ -341,6 +199,10 @@ def test_print_all_workbooks_each_from_its_own_card(small_snapshot, tmp_path):
     a, b = "Labour Entry Sheet October 2026 - A.json", "Labour Entry Sheet October 2026 - B.json"
     with TestClient(app) as c:
         books = app.state.session.books
+        listed = {x["workbook"]: x for x in c.get("/api/timecards/all").json()}
+        assert set(listed) == {a, b} and all(x["practice"] for x in listed.values())
+        assert [s["sheet"] for s in listed[a]["sheets"]] == ["Time Card (Internal)", "Time Card (External)"]
+        assert "epf" not in listed[a]["sheets"][0]  # no EPF check any more
         parts = [{"workbook": a, "sheet": "Time Card (Internal)", "cell": "E8", "names": ["INB-01", "INC-02"]},
                  {"workbook": b, "sheet": "Time Card (External)", "cell": "D8", "names": ["INH-03"]}]  # fmt: skip
         job = c.post("/api/timecards/print-all", json={"parts": parts, "user": "Clerk", "copies": 2}).json()
@@ -378,31 +240,3 @@ def test_print_all_stops_and_continues_across_workbooks(small_snapshot, tmp_path
         assert job["done"] == job["total"] == 10 and job["left"] == [] and job["error"] is None
         assert [n for _, n, _ in books[a].service.workbook.printed] == first  # each card once
         assert [n for _, n, _ in books[b].service.workbook.printed] == ["INB-01", "INC-02"]
-
-
-def test_epf_fix_is_never_silent(small_snapshot, tmp_path):
-    """Pressed and nothing happened (seen on an office PC): a fix Excel does not keep, or a card
-    whose formulas are hidden, is said plainly instead."""
-    from app.api.setup import Book
-    from app.audit.backups import BackupManager
-    from app.audit.store import AuditStore
-    from app.service import EntryService
-
-    writes = []
-    cards = {"Time Card (Internal)": {"B1": "EPF No.", "G1": "=E8", "B2": "NIC No.", "D2": "=x",
-                                      "B8": "Calling Name", "E8": "AAA-01"}}  # fmt: skip
-    fake = _card_book(small_snapshot, cards, writes)
-    fake.set_formula = lambda s, cell, f: writes.append((s, cell, f)) or "=E8"  # Excel keeps =E8
-    cfg = Config(month="2026-10")
-    app = create_app(cfg)
-    item = {"workbook": "Company.xlsb", "sheet": "Time Card (Internal)", "cell": "E8"}
-    with TestClient(app) as c:
-        app.state.session.books["Company.xlsb"] = Book("Company.xlsb", None, "live",
-            EntryService(lambda: fake, cfg, AuditStore(), BackupManager(tmp_path / "b")))  # fmt: skip
-        [r] = c.post("/api/timecards/epf/all", json={"items": [item]}).json()
-        assert r["fixed"] is None and "did not keep the lookup in G1: it now holds =E8" in r["error"]
-        # formulas hidden (protected sheet): said, and nothing written
-        writes.clear()
-        fake.card_block = lambda s: (grid(10, 10, cards[s]), ())
-        [r] = c.post("/api/timecards/epf/all", json={"items": [item]}).json()
-        assert "hidden" in r["error"] and "Unprotect Sheet" in r["error"] and writes == []

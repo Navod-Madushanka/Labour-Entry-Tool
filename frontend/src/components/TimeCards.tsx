@@ -7,7 +7,6 @@ import {
   type Worker,
 } from "../api";
 import type { Month } from "../history";
-import { EpfAllBooks } from "./EpfAllBooks";
 import { PrintAllBooks } from "./PrintAllBooks";
 
 const norm = (v: unknown) =>
@@ -73,7 +72,6 @@ export function TimeCards({ master, month, user }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<string | null>(null); // "67 names from Book2.xlsx (Sheet1, column A)"
   const [over, setOver] = useState(false);
-  const reloadSheets = () => api.timecards().then(setSheets);
   const fileInput = useRef<HTMLInputElement>(null);
 
   // A file of calling names (the order of the file is the print order): its names fill the list.
@@ -177,7 +175,6 @@ export function TimeCards({ master, month, user }: Props) {
         the print dialog.
       </p>
       {error && <p className="error-text">{error}</p>}
-      {sheets && <EpfAllBooks running={running} onChanged={() => void reloadSheets()} />}
       {sheets && !sheets.length && (
         <p className="warn-text">
           No time card sheet found in this workbook (a sheet with "Time Card" in

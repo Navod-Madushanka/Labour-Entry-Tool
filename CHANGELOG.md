@@ -1,5 +1,23 @@
 # Changelog
 
+## Time cards: the EPF fixing taken out (19 Dec 2026)
+
+As asked ("they do not work properly, I have a better plan later"): everything that checked or
+fixed the EPF No. on the time cards is removed.
+
+- Gone from the page: the "The EPF No. on N time cards …" banner with **Fix all** / **Undo**, and
+  the EPF warnings in "Print for every open workbook" (its list and the question before printing).
+- Gone from the server: the check of each card's EPF No. cell, the single-card and every-workbook
+  fix and undo (`/api/timecards/epf`, `/api/timecards/epf/all`), and the tool writing a formula
+  into a time card (the only place it did).
+- Kept: printing time cards, for one workbook and for every open workbook. The list of every open
+  workbook's card sheets that the latter uses is now `/api/timecards/all` (no EPF check in it).
+  Labour Detail's EPF No column is still read as before (worker details, registration).
+- Nothing the earlier "Fix all" wrote into a workbook is changed back: a card fixed with it keeps
+  its formula until changed in Excel.
+- Tests: the EPF tests and `e2e/timecards-epf-all.cjs` removed; `test_timecards.py` checks the
+  list of every workbook's cards.
+
 ## Standard rates per workbook (10 Dec 2026)
 
 - **Everything in the standard rates is now for one workbook only**: the daily rate per trade (as
