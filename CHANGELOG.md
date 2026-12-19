@@ -1,5 +1,11 @@
 # Changelog
 
+## Time cards: the EPF No. goes in the box in front of the label (19 Dec 2026)
+
+- **Fixed:** the EPF number went into G1, which holds the calling name. It now goes in the empty
+  box directly in front of "EPF No.", in the same column as the NIC No. value below it (D1 on both
+  cards). G1 is left as Excel fills it. The tool no longer looks along the row for a filled cell.
+
 ## Time cards: the EPF No. shows on the tool's External card (19 Dec 2026)
 
 - The EPF box on the External card (D1) never held anything in Excel, so on the tool's copy it

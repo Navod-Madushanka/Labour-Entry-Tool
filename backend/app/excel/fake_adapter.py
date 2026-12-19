@@ -183,7 +183,7 @@ class FakeWorkbook:
         from app.cardcopy import CardCopy
 
         self.copies_open.append(sheet)
-        return CardCopy(sheet=sheet, area="A1:K45", epf_cell="D1" if "external" in sheet.casefold() else "G1")
+        return CardCopy(sheet=sheet, area="A1:K45", epf_cell="D1")
 
     def card_copy_fill(self, copy, cell: str, calling_name: str, epf) -> None:
         copy.filled = {"name": calling_name, "epf": epf}

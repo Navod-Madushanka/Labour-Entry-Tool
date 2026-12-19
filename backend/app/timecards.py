@@ -159,17 +159,20 @@ def label_at(values: Sequence[Sequence[object]], label: re.Pattern, rows=None) -
 
 
 def epf_value_cell(values: Sequence[Sequence[object]], formulas: Sequence[Sequence[object]]) -> str | None:
-    """The cell beside the card's "EPF No." label (where the tool's copy gets the EPF number): the
-    first filled cell right of it, else the column of the NIC No. value in the rows around it.
-    (Excel: the adapter looks at the cells themselves, so a card showing no worker works too.)"""
+    """The empty box in front of the card's "EPF No." label (where the tool's copy gets the EPF
+    number): in the column of the NIC No. value below it, else the cell right after the label.
+    Never a filled cell further along the row (G1 holds the calling name). (Excel: the adapter
+    looks at the cells themselves, merged cells included.)"""
     pos = label_at(values, EPF_LABEL)
     if pos is None:
         return None
     r, c = pos
-    col = _filled_right_of(values, formulas, r, c)
-    if col is None and (nic := label_at(values, NIC_LABEL, (r + 1, r - 1, r + 2))):
-        col = _filled_right_of(values, formulas, *nic)
-    return f"{index_to_col(col + 1)}{r + 1}" if col is not None else None
+    col = c + 1
+    if (nic := label_at(values, NIC_LABEL, (r + 1, r - 1, r + 2))) is not None:
+        nic_col = _filled_right_of(values, formulas, *nic)
+        if nic_col is not None and nic_col > c:
+            col = nic_col
+    return f"{index_to_col(col + 1)}{r + 1}"
 
 
 def wants_epf(sheet: str) -> bool:

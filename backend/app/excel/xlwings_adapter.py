@@ -746,10 +746,10 @@ class XlwingsWorkbook:
 
     @staticmethod
     def _epf_cell(src: Any, values) -> tuple[str | None, str | None]:
-        """Where the EPF number goes, from the cells themselves (not what they show now: a card
-        showing no worker has empty cells): the first cell with a formula or a value right of the
-        "EPF No." label, else the column of the NIC No. value cell in the next rows. Also the NIC
-        No. value cell in that case: the empty EPF box is given its look (font, size, alignment)."""
+        """Where the EPF number goes: the empty box in front of the "EPF No." label, in the column
+        of the NIC No. value below it (D1 on both cards); without a NIC No. line, the cell right
+        after the label. Never a filled cell further along the row (G1 holds the calling name).
+        Also the NIC No. value cell, whose look (font, size, alignment) the empty box is given."""
         from app.timecards import EPF_LABEL, NIC_LABEL, label_at
 
         def after(r: int, c: int) -> int:  # first column (from 1) right of the label's merged cells
@@ -764,14 +764,14 @@ class XlwingsWorkbook:
         if pos is None:
             return None, None
         r, c = pos
-        start = after(r, c)
-        col = next((x for x in range(start, start + 8) if filled(r, x)), None)
-        style = None
-        if col is None and (nic := label_at(values, NIC_LABEL, (r + 1, r - 1, r + 2))):
+        col, style = after(r, c), None
+        if nic := label_at(values, NIC_LABEL, (r + 1, r - 1, r + 2)):
             s = after(*nic)
-            col = next((x for x in range(s, s + 6) if filled(nic[0], x)), s)
+            nic_col = next((x for x in range(s, s + 6) if filled(nic[0], x)), s)
+            if nic_col >= col:  # the NIC No. value's column, not inside the EPF label
+                col = nic_col
             style = f"{index_to_col(col)}{nic[0] + 1}"
-        return (f"{index_to_col(col)}{r + 1}", style) if col else (None, None)
+        return f"{index_to_col(col)}{r + 1}", style
 
     def card_copy_print(self, copy, copies: int = 1) -> None:
         app = self.book.app

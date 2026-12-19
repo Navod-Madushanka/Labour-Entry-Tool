@@ -314,13 +314,11 @@ def test_tool_copy_with_epf_on_external_card_only(small_snapshot, tmp_path):
 def test_epf_value_cell():
     from app.timecards import epf_value_cell, wants_epf
 
-    # a filled cell right of the label (a formula counts)
-    vals = [["Name", None, None, "EPF No.", None, None, "1234"]]
-    forms = [["Name", None, None, "EPF No.", None, None, "=VLOOKUP(E8,X,4,0)"]]
-    assert epf_value_cell(vals, forms) == "G1"
-    # nothing right of it: the column of the NIC No. value in the next row
-    vals = [["EPF No.", None, None, None], ["NIC No.", None, None, "991234567V"]]
+    # the empty box in front of the label, in the NIC No. value's column; G1 (the calling name) never
+    vals = [[None, "EPF No.", None, None, None, None, "INR-02"], [None, "NIC No.", None, "991234567V"]]
     assert epf_value_cell(vals, vals) == "D1"
+    # no NIC No. line: the cell right after the label
+    assert epf_value_cell([["EPF No.", None, "x"]], [[]]) == "B1"
     assert epf_value_cell([["Name", "x"]], [["Name", "x"]]) is None
     assert wants_epf("Time Card (External)") and not wants_epf("Time Card (Internal)")
 
@@ -355,14 +353,14 @@ class _Sheet:  # Excel's cells, as COM gives them (rows and columns from 1)
 
 
 def test_epf_cell_found_from_the_cells_not_what_they_show():
-    """Laid out like the real cards: External has nothing beside "EPF No." (B1:C1) and the NIC No.
-    lookup in D2 (a hidden formula, empty while the card shows no worker): D1. Internal has its
-    EPF formula in G1: G1."""
+    """Laid out like the real cards: "EPF No." in B1:C1, the NIC No. lookup in D2 (a hidden formula,
+    empty while the card shows no worker): the EPF box is D1 on both cards, also on Internal,
+    whose G1 holds the calling name (left as Excel fills it)."""
     from app.excel.xlwings_adapter import XlwingsWorkbook
 
     block = [[None, "EPF No.", None, None], [None, "NIC No.", None, None]]
     ext = _Sheet({(1, 2): "EPF No.", (2, 2): "NIC No."}, formulas={(2, 4)}, merged=[(1, 2, 2), (2, 2, 2)])
     assert XlwingsWorkbook._epf_cell(ext, block) == ("D1", "D2")  # dressed like the NIC No. value
     inn = _Sheet({(1, 2): "EPF No.", (2, 2): "NIC No."}, formulas={(1, 7), (2, 4)}, merged=[(1, 2, 2), (2, 2, 2)])
-    assert XlwingsWorkbook._epf_cell(inn, block) == ("G1", None)
+    assert XlwingsWorkbook._epf_cell(inn, block) == ("D1", "D2")
     assert XlwingsWorkbook._epf_cell(inn, [["Name"]]) == (None, None)
