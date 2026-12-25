@@ -40,8 +40,10 @@ class PageSetup(BaseModel):
 
 
 # the tool's copy of a card, until changed in the preview: A4, the card fitted on one page, black and
-# white (orientation, margins and centring as on Excel's card)
-TOOL_DEFAULTS = {"paper": "A4", "fit": "page", "black_white": True}
+# white, in the middle of the page (equal margins, centred across and down); orientation as on
+# Excel's card. Excel's card's own margins can be uneven (more at the top): the card sat low.
+TOOL_DEFAULTS = {"paper": "A4", "fit": "page", "black_white": True, "margins": "normal",
+                 "center_h": True, "center_v": True}  # fmt: skip
 
 
 class PrintSetupView(BaseModel):

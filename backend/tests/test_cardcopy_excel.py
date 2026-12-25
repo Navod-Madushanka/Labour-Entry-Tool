@@ -231,7 +231,8 @@ class Sheet:
     def Rows(self, i):  # noqa: N802
         return Row(self, i)
 
-    UsedRange = property(lambda s: SimpleNamespace(Address="$A$1:$I$12"))
+    used = "$A$1:$I$12"
+    UsedRange = property(lambda s: SimpleNamespace(Address=s.used))
 
     def range(self, a):  # xlwings
         rng = self.Range(a)
@@ -513,3 +514,17 @@ def test_the_tools_page_setup_on_the_copy():
     d = copy.dst.PageSetup
     assert (d.PaperSize, d.Zoom, d.FitToPagesWide, d.FitToPagesTall, d.BlackAndWhite) == (9, False, 1, 1, True)
     assert (card.PageSetup.PaperSize, card.PageSetup.Zoom) == (11, 85)  # Excel's card: not changed
+
+
+def test_no_print_area_the_empty_rows_around_the_card_are_left_out():
+    """With no print area Excel prints the used range: formatting left below the card stretches it
+    with empty rows, and the card no longer sits in the middle of the page."""
+    from app.printsetup import TOOL_DEFAULTS
+
+    wb, card, app = _card()
+    card.PageSetup.PrintArea = ""
+    card.used = "$A$1:$J$20"  # empty rows 13 to 20, columns A and J empty
+    card.borders[(5, 9, 10)] = (0, 1)  # column I: no value, but the card's right-hand line
+    copy = wb.card_copy_open(card.Name)
+    assert copy.area == "B1:I12"
+    assert TOOL_DEFAULTS["center_v"] and TOOL_DEFAULTS["center_h"] and TOOL_DEFAULTS["margins"] == "normal"

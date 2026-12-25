@@ -1,5 +1,18 @@
 # Changelog
 
+## Time cards: the tool's card sits in the middle of the A4 page (25 Dec 2026)
+
+- **Fixed:** printed with the defaults, the card sat low on the page. The tool's copy kept Excel's
+  card's own margins and centring, which can be uneven (more room at the top) or not centred down
+  the page. The tool's defaults are now: A4, fitted on one page, black and white, **normal margins
+  (equal top and bottom), centred across and down the page**.
+- A card with no print area set prints Excel's "used range", which formatting left below or beside
+  the card stretches with empty rows and columns. The tool's copy now leaves out empty rows and
+  columns around the card (no value, fill, line or picture in them), so it is centred on what is
+  printed.
+- If you changed the tool's page setup in the preview before, your saved setting is kept: tick
+  **Centre down the page** and choose **Normal** margins there.
+
 ## Time cards: the tool's card measures exactly what Excel's card measures; A4 and black and white by default (25 Dec 2026)
 
 - **Exact measurements.** Some printed cards were slightly out of line. Three causes, all fixed:

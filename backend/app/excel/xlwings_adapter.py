@@ -345,6 +345,56 @@ def _apply_page(ps: Any, page) -> None:
     ps.BlackAndWhite = page.black_white
 
 
+def _trim_area(src: Any, area: str) -> str:
+    """The used range without the empty rows and columns around the card: no value, no fill, no
+    line and no picture in them (formatting left far below the card stretches the used range)."""
+    rng = src.Range(area)
+    top, left = int(rng.Row), int(rng.Column)
+    bottom, right = top + int(rng.Rows.Count) - 1, left + int(rng.Columns.Count) - 1
+    raw = rng.Value2
+    rows = raw if isinstance(raw, tuple) else ((raw,),)
+    r0, c0 = top, left  # where the values start (top and left move as rows go)
+    shapes = []
+    try:
+        for i in range(1, int(src.Shapes.Count) + 1):
+            s = src.Shapes.Item(i)
+            shapes.append((int(s.TopLeftCell.Row), int(s.BottomRightCell.Row),
+                           int(s.TopLeftCell.Column), int(s.BottomRightCell.Column)))  # fmt: skip
+    except Exception:
+        pass
+
+    def bare(r1: int, c1: int, r2: int, c2: int, edges: tuple[int, ...]) -> bool:
+        for r in range(r1, r2 + 1):
+            for c in range(c1, c2 + 1):
+                v = rows[r - r0][c - c0] if r - r0 < len(rows) and c - c0 < len(rows[r - r0]) else None
+                if v not in (None, ""):
+                    return False
+        if any(a <= r2 and b >= r1 and x <= c2 and y >= c1 for a, b, x, y in shapes):
+            return False
+        part = src.Range(f"{index_to_col(c1)}{r1}:{index_to_col(c2)}{r2}")
+        try:
+            if int(part.Interior.Pattern) != -4142 and part.Interior.Pattern is not None:
+                return False
+            if part.Interior.Pattern is None:  # some cells filled
+                return False
+            for e in edges:  # a line shared with the card's edge counts for the card, not this row
+                if part.Borders(e).LineStyle != -4142:
+                    return False
+        except Exception:
+            return False
+        return True
+
+    while bottom > top and bare(bottom, left, bottom, right, (7, 9, 10, 11)):
+        bottom -= 1
+    while top < bottom and bare(top, left, top, right, (7, 8, 10, 11)):
+        top += 1
+    while right > left and bare(top, right, bottom, right, (8, 9, 10, 12)):
+        right -= 1
+    while left < right and bare(top, left, bottom, left, (7, 8, 9, 12)):
+        left += 1
+    return f"{index_to_col(left)}{top}:{index_to_col(right)}{bottom}"
+
+
 def _match_look(src_book: Any, dst_book: Any) -> None:
     """The copy's workbook gets the card's workbook look: its theme colours and fonts (a cell in
     the theme's font would otherwise change font: Calibri on the card, Aptos in a new workbook) and
@@ -850,12 +900,15 @@ class XlwingsWorkbook:
             ps = src.api.PageSetup
             # A1:K45 only: Excel can give the print area with the sheet's name ('Time Card'!$B$1:$I$42),
             # which on the copy would point back at the card itself
-            area = str(ps.PrintArea or "") or str(src.api.UsedRange.Address)
+            set_area = str(ps.PrintArea or "")
+            area = set_area or str(src.api.UsedRange.Address)
             area = area.split(",")[0].split("!")[-1].replace("$", "").replace("'", "").strip()
             if not re.fullmatch(r"[A-Z]{1,3}\d+(:[A-Z]{1,3}\d+)?", area):
                 raise WorkbookError(f"{sheet}: print area {area!r} not understood. Choose \"Excel's card\".")
             if ":" not in area:
                 area = f"{area}:{area}"
+            if not set_area:  # no print area: the used range, less empty rows and columns around the
+                area = _trim_area(src.api, area)  # card (they would push it off the middle)
             if epf_cell:  # the EPF row above the print area: printed too
                 er = int(re.search(r"\d+", epf_cell).group())
                 top_m = re.match(r"([A-Z]+)(\d+)(.*)", area)
