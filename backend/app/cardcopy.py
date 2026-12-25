@@ -31,6 +31,7 @@ class CardCopy:
     # cells whose text cannot be seen (white, or the colour of the cell's fill: "Checked By" a
     # company stopped using): left empty on the copy, so black and white does not print them black
     blank: set = field(default_factory=set)
+    size_diff: float = 0.0  # the largest column width difference left with Excel's card, in points
 
 
 from app.excel.adapter import WorkbookError  # noqa: E402

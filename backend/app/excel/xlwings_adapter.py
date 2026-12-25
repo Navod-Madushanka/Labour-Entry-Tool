@@ -321,6 +321,120 @@ def _whiteish(color: Any) -> bool:
     return n >= 0 and all((n >> s) & 255 >= 240 for s in (0, 8, 16))
 
 
+def _apply_page(ps: Any, page) -> None:
+    """A PageSetup (app/printsetup.py) onto Excel's PageSetup object (a card, or the tool's copy).
+    Margins "custom": the ones there are kept."""
+    from app.printsetup import MARGINS, ORIENTATION, PAPER
+
+    ps.Orientation = ORIENTATION[page.orientation]
+    if page.paper:
+        ps.PaperSize = PAPER[page.paper]
+    if page.fit == "none":
+        ps.Zoom = page.zoom
+    else:
+        ps.Zoom = False
+        ps.FitToPagesWide = 1
+        ps.FitToPagesTall = 1 if page.fit == "page" else False
+    if page.margins in MARGINS:
+        lr, tb, hf = (x * 72 for x in MARGINS[page.margins])  # inches to points
+        ps.LeftMargin = ps.RightMargin = lr
+        ps.TopMargin = ps.BottomMargin = tb
+        ps.HeaderMargin = ps.FooterMargin = hf
+    ps.CenterHorizontally = page.center_h
+    ps.CenterVertically = page.center_v
+    ps.BlackAndWhite = page.black_white
+
+
+def _match_look(src_book: Any, dst_book: Any) -> None:
+    """The copy's workbook gets the card's workbook look: its theme colours and fonts (a cell in
+    the theme's font would otherwise change font: Calibri on the card, Aptos in a new workbook) and
+    its default (Normal) font, which Excel measures column widths in."""
+    try:
+        s_colors, d_colors = src_book.Theme.ThemeColorScheme, dst_book.Theme.ThemeColorScheme
+        for i in range(1, 13):
+            d_colors.Colors(i).RGB = s_colors.Colors(i).RGB
+    except Exception:
+        pass
+    try:
+        s_fonts, d_fonts = src_book.Theme.ThemeFontScheme, dst_book.Theme.ThemeFontScheme
+        for part in ("MajorFont", "MinorFont"):
+            getattr(d_fonts, part).Item(1).Name = getattr(s_fonts, part).Item(1).Name  # Latin
+    except Exception:
+        pass
+    try:
+        s_font, d_font = src_book.Styles("Normal").Font, dst_book.Styles("Normal").Font
+        d_font.Name = s_font.Name
+        d_font.Size = s_font.Size
+    except Exception:
+        pass
+
+
+def _match_sizes(src: Any, dst: Any, last_row: int, last_col: int) -> float:
+    """Every column and row up to the card's last one as on Excel's card, measured in points (a
+    column width is set in characters of the default font: set, then corrected until its width in
+    points is the card's). Hidden ones hidden. Returns the largest difference left, in points."""
+    worst = 0.0
+    for c in range(1, last_col + 1):
+        s, d = src.Columns(c), dst.Columns(c)
+        d.ColumnWidth = s.ColumnWidth
+        target = float(s.Width)
+        for _ in range(4):
+            got = float(d.Width)
+            if abs(got - target) < 0.05 or got <= 0 or target <= 0:
+                break
+            d.ColumnWidth = max(0.0, float(d.ColumnWidth) * target / got)
+        if target > 0:
+            worst = max(worst, abs(float(d.Width) - target))
+        if bool(s.Hidden):
+            d.Hidden = True
+    for r in range(1, last_row + 1):
+        s, d = src.Rows(r), dst.Rows(r)
+        d.RowHeight = s.RowHeight  # in points: exact (and fixed: writing values does not resize it)
+        if bool(s.Hidden):
+            d.Hidden = True
+    return worst
+
+
+def _sync_heights(src: Any, dst: Any, top: int, bottom: int):
+    """This card's row heights onto the tool's card. Returns None, or (row, card's, copy's) for a
+    row whose height still differs afterwards (the check stops that card)."""
+    for r in range(top, bottom + 1):
+        want = float(src.Rows(r).RowHeight)
+        d = dst.Rows(r)
+        if abs(float(d.RowHeight) - want) > 0.01:
+            d.RowHeight = want
+            got = float(d.RowHeight)
+            if abs(got - want) > 0.3:
+                return r, want, got
+    return None
+
+
+def _place_shapes(src: Any, dst: Any) -> None:
+    """Pictures, lines and boxes on the tool's card at the same place and size, in points, as on
+    Excel's card (copied with the cells, a shape set to move and size with its cells could land a
+    little off). Matched by name."""
+    try:
+        shapes = src.Shapes
+        count = int(shapes.Count)
+    except Exception:
+        return
+    for i in range(1, count + 1):
+        try:
+            s = shapes.Item(i)
+            d = dst.Shapes(s.Name)
+        except Exception:  # not copied (outside the print area)
+            continue
+        try:
+            d.LockAspectRatio = 0
+        except Exception:
+            pass
+        for prop in ("Left", "Top", "Width", "Height"):
+            try:
+                setattr(d, prop, float(getattr(s, prop)))
+            except Exception:
+                pass
+
+
 _PICTURES = (11, 13)  # msoLinkedPicture, msoPicture: a logo, kept as it is
 _DRAWN = (1, 2, 5, 9, 17)  # autoshape, callout, freeform, line, text box (charts, controls: kept)
 
@@ -690,8 +804,6 @@ class XlwingsWorkbook:
     def set_page_setup(self, sheet: str, page) -> None:
         """The card's page setup, saved in the workbook. All in one go: with PrintCommunication
         off Excel does not ask the printer driver after every single setting (slow on some)."""
-        from app.printsetup import MARGINS, ORIENTATION, PAPER
-
         app = self.book.app.api
         ps = self._sheet(sheet).api.PageSetup
 
@@ -701,23 +813,7 @@ class XlwingsWorkbook:
             except Exception:  # an old Excel: one by one
                 pass
             try:
-                ps.Orientation = ORIENTATION[page.orientation]
-                if page.paper:
-                    ps.PaperSize = PAPER[page.paper]
-                if page.fit == "none":
-                    ps.Zoom = page.zoom
-                else:
-                    ps.Zoom = False
-                    ps.FitToPagesWide = 1
-                    ps.FitToPagesTall = 1 if page.fit == "page" else False
-                if page.margins in MARGINS:
-                    lr, tb, hf = (app.InchesToPoints(x) for x in MARGINS[page.margins])
-                    ps.LeftMargin = ps.RightMargin = lr
-                    ps.TopMargin = ps.BottomMargin = tb
-                    ps.HeaderMargin = ps.FooterMargin = hf
-                ps.CenterHorizontally = page.center_h
-                ps.CenterVertically = page.center_v
-                ps.BlackAndWhite = page.black_white
+                _apply_page(ps, page)
             finally:
                 try:
                     app.PrintCommunication = True
@@ -738,7 +834,7 @@ class XlwingsWorkbook:
 
     # --- the tool's copy of a time card (app/cardcopy.py) ---
 
-    def card_copy_open(self, sheet: str):
+    def card_copy_open(self, sheet: str, page=None):
         """A hidden workbook of the tool's own, with the card's look: its formats (merged cells,
         borders, fonts), column widths, row heights, pictures and page setup. Excel refusing to
         copy from the protected card: said, and the card prints as before."""
@@ -758,6 +854,13 @@ class XlwingsWorkbook:
             area = area.split(",")[0].split("!")[-1].replace("$", "").replace("'", "").strip()
             if not re.fullmatch(r"[A-Z]{1,3}\d+(:[A-Z]{1,3}\d+)?", area):
                 raise WorkbookError(f"{sheet}: print area {area!r} not understood. Choose \"Excel's card\".")
+            if ":" not in area:
+                area = f"{area}:{area}"
+            if epf_cell:  # the EPF row above the print area: printed too
+                er = int(re.search(r"\d+", epf_cell).group())
+                top_m = re.match(r"([A-Z]+)(\d+)(.*)", area)
+                if er < int(top_m.group(2)):
+                    area = f"{top_m.group(1)}{er}{top_m.group(3)}"
             nb = app.books.add()
             try:
                 nb.api.Windows(1).Visible = False
@@ -775,6 +878,14 @@ class XlwingsWorkbook:
             if str(dst.api.Parent.Name) != str(nb.api.Name) or str(nb.api.Name) == str(self.book.api.Name):
                 self._close_own_copy(nb)
                 raise WorkbookError("The tool's copy did not open as a workbook of its own. Choose \"Excel's card\".")
+            # The tool's card, made once per print queue: Excel's look first (theme fonts and colours,
+            # the default font that column widths are measured in), then the exact sizes, then the
+            # card itself, then its pictures and lines where they are on Excel's card.
+            _match_look(self.book.api, nb.api)
+            rng = src.api.Range(area)
+            last_row = int(rng.Row) + int(rng.Rows.Count) - 1
+            last_col = int(rng.Column) + int(rng.Columns.Count) - 1
+            size_diff = _match_sizes(src.api, dst.api, last_row, last_col)
             try:
                 src.api.Range(area).Copy(dst.api.Range(area))  # formats, merged cells, pictures
             except Exception as exc:
@@ -782,16 +893,8 @@ class XlwingsWorkbook:
                 raise WorkbookError(
                     f"Excel would not copy {sheet} for the tool's copy ({exc}). Choose \"Excel's card\" to print as before."
                 ) from exc
-            rng = src.api.Range(area)
-            for c in range(1, rng.Columns.Count + 1):
-                dst.api.Columns(rng.Column + c - 1).ColumnWidth = src.api.Columns(rng.Column + c - 1).ColumnWidth
-            for r in range(1, rng.Rows.Count + 1):
-                dst.api.Rows(rng.Row + r - 1).RowHeight = src.api.Rows(rng.Row + r - 1).RowHeight
+            _place_shapes(src.api, dst.api)
             if epf_cell:
-                er = int(re.search(r"\d+", epf_cell).group())
-                top = re.match(r"([A-Z]+)(\d+)(.*)", area)
-                if top and er < int(top.group(2)):  # the EPF row above the print area: print it too
-                    area = f"{top.group(1)}{er}{top.group(3)}"
                 if epf_style:  # an EPF box that never held anything: dressed like the NIC No. value
                     dst.api.Range(epf_style).MergeArea.Copy(dst.api.Range(epf_cell))
                     dst.api.Range(epf_cell).MergeArea.Cells(1, 1).Font.ColorIndex = 1  # black, not hidden
@@ -842,6 +945,8 @@ class XlwingsWorkbook:
                     d.Zoom = False
                     d.FitToPagesWide = ps.FitToPagesWide
                     d.FitToPagesTall = ps.FitToPagesTall
+                if page is not None:  # the tool's own page setup for this card (A4, fit, black and white)
+                    _apply_page(d, page)
                 d.PrintArea = area
             finally:
                 try:
@@ -850,10 +955,10 @@ class XlwingsWorkbook:
                     pass
             blank = self._invisible_text(src, area) - {epf_cell}
             _hide_unseen_shapes(dst)  # a white line or text box: not printed black in black and white
-            if bool(ps.BlackAndWhite):  # Excel prints white lines black too: not on the copy
+            if bool(d.BlackAndWhite):  # Excel prints white lines black too: not on the copy
                 self._clear_white_borders(dst, area)
             return CardCopy(sheet=sheet, area=area, epf_cell=epf_cell, book=nb, dst=dst,
-                            hidden=self._under_merges(dst, area), blank=blank)  # fmt: skip
+                            hidden=self._under_merges(dst, area), blank=blank, size_diff=size_diff)  # fmt: skip
 
         return self._com(build, timeout=max(self.busy_timeout, 60.0), transient=False)
 
@@ -875,11 +980,22 @@ class XlwingsWorkbook:
         rows = raw if isinstance(raw, tuple) else ((raw,),)
         vals = tuple(tuple(_copy_value(v) for v in row) for row in rows)
         if copy.blank:  # text no one can see: left empty (black and white would print it black)
-            top, left = _a1_rc(copy.area.split(":")[0])
+            b_top, b_left = _a1_rc(copy.area.split(":")[0])
             vals = tuple(
-                tuple(None if f"{index_to_col(left + j)}{top + i}" in copy.blank else v for j, v in enumerate(row))
+                tuple(None if f"{index_to_col(b_left + j)}{b_top + i}" in copy.blank else v for j, v in enumerate(row))
                 for i, row in enumerate(vals)
             )
+        def clear() -> None:  # the last worker's card off the tool's card first
+            try:
+                copy.dst.api.Range(copy.area).ClearContents()
+            except Exception:  # a merged box cut by the print area: the values below replace all
+                pass
+
+        self._com(clear)
+        # Excel's card can change a row's height for a worker (a long name that wraps): the
+        # tool's card takes this card's heights
+        top, left = _a1_rc(copy.area.split(":")[0])
+        heights = self._com(lambda: _sync_heights(src.api, copy.dst.api, top, top + len(rows) - 1))
         try:
             self._com(lambda: setattr(copy.dst.api.Range(copy.area), "Value2", vals))
         except WorkbookError as exc:
@@ -901,6 +1017,11 @@ class XlwingsWorkbook:
             raise CardCheckError(
                 f"Check failed, {calling_name} not printed: Excel's card shows {shown!r} in {cell}, "
                 "not this calling name. Press Continue to try again."
+            )
+        if heights:
+            raise CardCheckError(
+                f"Check failed, {calling_name} not printed: row {heights[0]} on the tool's copy is "
+                f"{heights[2]:.2f} pt high, on Excel's card {heights[1]:.2f} pt. Press Continue to try again."
             )
         back = self._com(lambda: copy.dst.api.Range(copy.area).Value2)
         back_rows = back if isinstance(back, tuple) else ((back,),)

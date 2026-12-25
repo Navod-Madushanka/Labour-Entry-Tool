@@ -305,6 +305,7 @@ class EntryService:
         self._last_reread = float("-inf")
         self._card_copies: dict = {}  # sheet -> the tool's copy of that card (app/cardcopy.py)
         self.last_epf: dict | None = None  # what the latest card copy got as its EPF No.
+        self._card_pages: dict = {}  # sheet -> the tool's page setup for its copy of that card
 
     @property
     def unsaved(self) -> bool:
@@ -1294,12 +1295,25 @@ class EntryService:
 
         card = self._card_copies.get(sheet)
         if card is None:
-            card = self._card_copies[sheet] = self.workbook.card_copy_open(sheet)
+            card = self._card_copies[sheet] = self.workbook.card_copy_open(sheet, self._card_pages.get(sheet))
         want = wants_epf(sheet) if epf is None else epf
         value = self.epf_of(calling_name) if want and card.epf_cell else None
         self.workbook.card_copy_fill(card, cell, calling_name, value)
         self.last_epf = {"wanted": want, "cell": card.epf_cell, "value": value}
         return card, not want or bool(value)
+
+    def card_page(self, sheet: str, saved=None):
+        """The tool's page setup for its copy of this card: the one saved in the tool (``saved``),
+        else Excel's card's with the tool's defaults: A4, the card fitted on one page, black and
+        white. Used for the copies made from now on (an open copy of the card is remade)."""
+        from app.printsetup import TOOL_DEFAULTS
+
+        self._check_card_target(sheet, "A1")
+        page = saved or self.workbook.page_setup(sheet).model_copy(update=TOOL_DEFAULTS)
+        if self._card_pages.get(sheet) != page:
+            self._card_pages[sheet] = page
+            self.close_card_copies(sheet)
+        return page
 
     def card_copy_info(self, sheet: str) -> dict:
         """Where the EPF number goes on the tool's copy of this card (None: no "EPF No." label)."""
@@ -1307,7 +1321,7 @@ class EntryService:
 
         card = self._card_copies.get(sheet)
         if card is None:
-            card = self._card_copies[sheet] = self.workbook.card_copy_open(sheet)
+            card = self._card_copies[sheet] = self.workbook.card_copy_open(sheet, self._card_pages.get(sheet))
         return {"epf_cell": card.epf_cell, "epf_default": wants_epf(sheet)}
 
     def close_card_copies(self, sheet: str | None = None) -> None:
@@ -1322,12 +1336,13 @@ class EntryService:
 
     # --- the printer and the card's page setup, and the preview (app/printsetup.py) ---
 
-    def print_setup(self, sheet: str):
+    def print_setup(self, sheet: str, page=None):
+        """The printers and the page setup: Excel's card's, or ``page`` (the tool's copy's)."""
         from app.printsetup import PrintSetupView
 
         self._check_card_target(sheet, "A1")
         printers, current = self.workbook.printers()
-        return PrintSetupView(printers=printers, printer=current, page=self.workbook.page_setup(sheet),
+        return PrintSetupView(printers=printers, printer=current, page=page or self.workbook.page_setup(sheet),
                               practice=self.mode == "demo")  # fmt: skip
 
     def set_print_setup(self, sheet: str, page):

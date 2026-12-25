@@ -755,8 +755,12 @@ export const api = {
   cardCopy: (sheet: string) =>
     call<{ epf_cell: string | null; epf_default: boolean }>("GET", `/api/timecards/copy?sheet=${encodeURIComponent(sheet)}`),
   closeCardCopies: () => call<{ closed: boolean }>("POST", "/api/timecards/copy/close"),
-  printSetup: (sheet: string) => call<PrintSetupView>("GET", `/api/timecards/setup?sheet=${encodeURIComponent(sheet)}`),
-  savePrintSetup: (sheet: string, page: PageSetup) => call<PrintSetupView>("POST", "/api/timecards/setup", { sheet, page }),
+  // toolCopy: the tool's copy's page setup (kept in the tool; A4, fitted, black and white by default),
+  // else Excel's card's (saved in the workbook)
+  printSetup: (sheet: string, toolCopy = false) =>
+    call<PrintSetupView>("GET", `/api/timecards/setup?sheet=${encodeURIComponent(sheet)}&tool_copy=${toolCopy}`),
+  savePrintSetup: (sheet: string, page: PageSetup, toolCopy = false) =>
+    call<PrintSetupView>("POST", "/api/timecards/setup", { sheet, page, tool_copy: toolCopy }),
   // the card as a PDF; epf: what the tool's copy got as its EPF No. (when wanted)
   printPreview: async (sheet: string, cell: string, name: string, mode?: CardMode): Promise<{ blob: Blob; epf: { cell: string; value: string } | null }> => {
     const res = await fetch("/api/timecards/preview", {

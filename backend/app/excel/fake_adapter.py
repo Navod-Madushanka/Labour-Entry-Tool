@@ -81,7 +81,8 @@ class FakeWorkbook:
         self.page_setups: dict = {}
         self.copies_open: list[str] = []  # the tool's card copies open now (sheet)
         self.copy_prints: list[tuple] = []  # (sheet, calling name, EPF written or None)
-        self.copy_faults: set[str] = set()  # practice: calling names whose copy fails the check
+        self.copy_faults: set[str] = set()
+        self.copy_pages: dict = {}  # sheet -> the tool's page setup the copy was made with  # practice: calling names whose copy fails the check
         self.batches: list[list[RangeWrite]] = []
         self.saves = 0
         self.copies: list[Path] = []
@@ -180,10 +181,11 @@ class FakeWorkbook:
         self.page_setups[sheet] = page
 
     # practice: the tool's copy of a card (app/cardcopy.py), drawn like the preview below
-    def card_copy_open(self, sheet: str):
+    def card_copy_open(self, sheet: str, page=None):
         from app.cardcopy import CardCopy
 
         self.copies_open.append(sheet)
+        self.copy_pages[sheet] = page
         return CardCopy(sheet=sheet, area="A1:K45", epf_cell="D1")
 
     def card_copy_fill(self, copy, cell: str, calling_name: str, epf) -> None:
@@ -200,7 +202,8 @@ class FakeWorkbook:
         self.copy_prints.append((copy.sheet, copy.filled["name"], copy.filled["epf"]))
 
     def card_copy_pdf(self, copy, path: Path) -> None:
-        self._draw(copy.sheet, copy.filled["name"], path, copy=True, epf=copy.filled["epf"])
+        self._draw(copy.sheet, copy.filled["name"], path, copy=True, epf=copy.filled["epf"],
+                   page=self.copy_pages.get(copy.sheet))  # fmt: skip
 
     def card_copy_close(self, copy) -> None:
         self.copies_open.remove(copy.sheet)
@@ -208,10 +211,10 @@ class FakeWorkbook:
     def card_pdf(self, sheet: str, cell: str, calling_name: str, path: Path) -> None:
         self._draw(sheet, calling_name, path)
 
-    def _draw(self, sheet: str, calling_name: str, path: Path, copy: bool = False, epf=None) -> None:
+    def _draw(self, sheet: str, calling_name: str, path: Path, copy: bool = False, epf=None, page=None) -> None:
         from app.printsetup import PAPER_POINTS, simple_pdf
 
-        page = self.page_setup(sheet)
+        page = page or self.page_setup(sheet)
         w, h = PAPER_POINTS.get(page.paper or "A4", PAPER_POINTS["A4"])
         if page.orientation == "landscape":
             w, h = h, w

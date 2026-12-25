@@ -116,11 +116,73 @@ class Rng:
 
     value = Value2
 
+    def ClearContents(self):  # noqa: N802
+        for k in self._all():
+            self.sh.cells.pop(k, None)
+
     def Copy(self, dest):  # noqa: N802 (formats, merged cells; the values are written after)
         dest.sh.merged = list(self.sh.merged)
         for name in ("formats", "fonts", "fills", "borders"):
             getattr(dest.sh, name).update(getattr(self.sh, name))
-        dest.sh.shapes = _copy.deepcopy(self.sh.shapes)  # pictures and drawn shapes come along
+        if dest.sh is self.sh:  # a cell's format onto another cell of the copy: no shapes in it
+            return
+        dest.sh.shapes = _copy.deepcopy(self.sh.shapes)  # pictures and drawn shapes come along...
+        for s in dest.sh.shapes:  # ...but one set to move and size with cells can land a little off
+            s.Left += 3.0
+            s.Width *= 1.04
+
+
+def _per_char(book_api) -> float:
+    """Points per width character: Excel measures column widths in the default font."""
+    return 0.48 * float(book_api.normal_size)
+
+
+class Col:
+    def __init__(self, sh, c):
+        self.sh, self.c = sh, c
+
+    @property
+    def ColumnWidth(self):  # noqa: N802
+        return self.sh.widths.get(self.c, 8.43)
+
+    @ColumnWidth.setter
+    def ColumnWidth(self, v):  # noqa: N802
+        self.sh.widths[self.c] = float(v)
+
+    @property
+    def Width(self):  # noqa: N802 (points, snapped to whole pixels: 0.75 pt)
+        if self.c in self.sh.hidden_cols:
+            return 0.0
+        return round((self.ColumnWidth * _per_char(self.sh.Parent) + 5) / 0.75) * 0.75
+
+    @property
+    def Hidden(self):  # noqa: N802
+        return self.c in self.sh.hidden_cols
+
+    @Hidden.setter
+    def Hidden(self, v):  # noqa: N802
+        (self.sh.hidden_cols.add if v else self.sh.hidden_cols.discard)(self.c)
+
+
+class Row:
+    def __init__(self, sh, r):
+        self.sh, self.r = sh, r
+
+    @property
+    def RowHeight(self):  # noqa: N802
+        return self.sh.heights.get(self.r, 15.0)
+
+    @RowHeight.setter
+    def RowHeight(self, v):  # noqa: N802 (snapped to 0.75 pt, like Excel)
+        self.sh.heights[self.r] = round(float(v) / 0.75) * 0.75
+
+    @property
+    def Hidden(self):  # noqa: N802
+        return self.r in self.sh.hidden_rows
+
+    @Hidden.setter
+    def Hidden(self, v):  # noqa: N802
+        (self.sh.hidden_rows.add if v else self.sh.hidden_rows.discard)(self.r)
 
 
 class Sheet:
@@ -129,6 +191,7 @@ class Sheet:
         self.cells, self.formulas, self.merged, self.formats = {}, set(), [], {}
         self.fonts, self.fills, self.borders = {}, {}, {}  # (r, c) -> colour; (r, c, edge) -> (colour, style)
         self.shapes: list = []
+        self.widths, self.heights, self.hidden_cols, self.hidden_rows = {}, {}, set(), set()
 
         self.protected, self.unlocked = protected, unlocked
         self.PageSetup = SimpleNamespace(PrintArea="", Orientation=1, PaperSize=9, Zoom=False, FitToPagesWide=1,
@@ -138,9 +201,19 @@ class Sheet:
         self.api = self
 
     @property
-    def Shapes(self):  # noqa: N802
+    def Shapes(self):  # noqa: N802 (Excel: Shapes.Item(i), and Shapes("name"))
         sh = self
-        return SimpleNamespace(Count=len(sh.shapes), Item=lambda i: sh.shapes[i - 1])
+
+        class Coll:
+            Count = len(sh.shapes)
+
+            def Item(self, i):  # noqa: N802
+                return sh.shapes[i - 1]
+
+            def __call__(self, name):
+                return next(s for s in sh.shapes if s.Name == name)
+
+        return Coll()
 
     def Range(self, a):  # noqa: N802
         a = a.replace("$", "")
@@ -153,10 +226,10 @@ class Sheet:
         return Rng(self, r, c)
 
     def Columns(self, i):  # noqa: N802
-        return SimpleNamespace(ColumnWidth=10)
+        return Col(self, i)
 
     def Rows(self, i):  # noqa: N802
-        return SimpleNamespace(RowHeight=15)
+        return Row(self, i)
 
     UsedRange = property(lambda s: SimpleNamespace(Address="$A$1:$I$12"))
 
@@ -178,8 +251,65 @@ class Book:
         self.name, self.app = name, app
         self.api = SimpleNamespace(Name=name, Path="" if name.startswith("Book") else "C:\\Work",
                                    Windows=lambda i: SimpleNamespace(Visible=True), closed=False)  # fmt: skip
+        # a new workbook: Aptos 11 and its theme; the card's workbook: Arial 10 and its theme
+        new = name.startswith("Book")
+        api = self.api
+        api.normal_name, api.normal_size = ("Aptos", 11) if new else ("Arial", 10)
+        api.styles_locked = app.styles_locked if new else False
+        api.Styles = lambda n: SimpleNamespace(Font=_NormalFont(api))
+        colors = {i: (100 + i if not new else 0) for i in range(1, 13)}
+        api.Theme = SimpleNamespace(
+            ThemeColorScheme=SimpleNamespace(Colors=lambda i: _Rgb(colors, i)),
+            ThemeFontScheme=SimpleNamespace(
+                MajorFont=SimpleNamespace(Item=lambda i: _FontName(api, "major")),
+                MinorFont=SimpleNamespace(Item=lambda i: _FontName(api, "minor")),
+            ),
+        )
+        api.theme_colors = colors
+        api.major, api.minor = ("Aptos Display", "Aptos") if new else ("Calibri Light", "Calibri")
         self.api.Close = lambda SaveChanges=False: setattr(self.api, "closed", True)  # noqa: N803
         self.sheets = {}
+
+
+class _NormalFont:
+    def __init__(self, api):
+        object.__setattr__(self, "api", api)
+
+    def __getattr__(self, k):
+        return getattr(self.api, "normal_" + k.lower())
+
+    def __setattr__(self, k, v):
+        if self.api.styles_locked:
+            raise RuntimeError("style is protected")
+        setattr(self.api, "normal_" + k.lower(), v)
+
+
+class _Rgb:
+    def __init__(self, colors, i):
+        object.__setattr__(self, "colors", colors)
+        object.__setattr__(self, "i", i)
+
+    @property
+    def RGB(self):  # noqa: N802
+        return self.colors[self.i]
+
+    @RGB.setter
+    def RGB(self, v):  # noqa: N802
+        self.colors[self.i] = v
+
+
+class _FontName:
+    def __init__(self, api, which):
+        object.__setattr__(self, "api", api)
+        object.__setattr__(self, "which", which)
+
+    @property
+    def Name(self):  # noqa: N802
+        return getattr(self.api, self.which)
+
+    @Name.setter
+    def Name(self, v):  # noqa: N802
+        setattr(self.api, self.which, v)
 
 
 class App:
@@ -188,6 +318,7 @@ class App:
         self.books = SimpleNamespace(add=self._add)
         self.made = []
         self.on_calc = lambda: None
+        self.styles_locked = False  # True: the new workbook's default font cannot be changed
 
     def _add(self):
         nb = Book(f"Book{len(self.made) + 2}", self)
@@ -217,6 +348,9 @@ def _card():
     card.fonts.update({(12, 8): 16777215, (9, 7): 16777215})
     card.fills[(9, 7)] = 0x404040
     card.borders[(12, 8, 8)] = (16777215, -4118)
+    # the card's sizes: column A narrow, the others of their own widths; the title row taller
+    card.widths.update({1: 1.71, 2: 6.0, 3: 9.29, 4: 9.29, 5: 7.57, 6: 8.0, 7: 10.14, 8: 12.0, 9: 12.0})
+    card.heights.update({3: 21.0, 4: 18.0})
 
     def calc():
         name = card.cells.get((8, 4))
@@ -288,6 +422,7 @@ class Shape:
         self.TextFrame2 = SimpleNamespace(HasText=-1 if text else 0, TextRange=SimpleNamespace(
             Text=text or "", Font=SimpleNamespace(Fill=SimpleNamespace(ForeColor=SimpleNamespace(RGB=text_color)))))
         self.deleted = False
+        self.Left, self.Top, self.Width, self.Height, self.LockAspectRatio = 20.0, 10.0, 60.0, 30.0, -1
 
     def Delete(self):  # noqa: N802
         self.deleted = True
@@ -315,3 +450,66 @@ def test_unseen_shapes_and_nothing_kept():
     # never saved: no AutoRecover; nothing to save if Excel is closed with the copy still open
     wb.card_copy_fill(copy, "D8", "INR-02", "12345")
     assert app.made[0].api.EnableAutoRecover is False and app.made[0].api.Saved is True
+
+
+def _check_sizes(card, dst):
+    for c in range(1, 10):
+        assert Col(dst, c).Width == Col(card, c).Width, f"column {c}"
+    for r in range(1, 13):
+        assert Row(dst, r).RowHeight == Row(card, r).RowHeight, f"row {r}"
+
+
+def test_exact_sizes_look_and_shapes():
+    """The tool's card measures what Excel's card measures, in points: column widths (Excel sets
+    them in characters of the default font: Arial 10 on the card, Aptos 11 in a new workbook), row
+    heights, theme colours and fonts; pictures where they are on the card."""
+    wb, card, app = _card()
+    card.shapes = [Shape("logo", 13)]
+    card.shapes[0].Left, card.shapes[0].Top, card.shapes[0].Width = 101.25, 4.5, 80.0
+    copy = wb.card_copy_open(card.Name)
+    nb = app.made[0].api
+    assert (nb.normal_name, nb.normal_size) == ("Arial", 10) and (nb.major, nb.minor) == ("Calibri Light", "Calibri")
+    assert nb.theme_colors == wb.book.api.theme_colors
+    _check_sizes(card, copy.dst)
+    assert copy.size_diff == 0
+    logo = copy.dst.shapes[0]
+    assert (logo.Left, logo.Top, logo.Width, logo.Height) == (101.25, 4.5, 80.0, 30.0)  # put back exactly
+
+
+def test_widths_corrected_in_points_when_the_default_font_stays():
+    wb, card, app = _card()
+    app.styles_locked = True  # the new workbook keeps Aptos 11: widths in characters would differ
+    copy = wb.card_copy_open(card.Name)
+    for c in range(1, 10):
+        assert abs(Col(copy.dst, c).Width - Col(card, c).Width) <= 0.75, f"column {c}"  # one pixel at most
+    assert copy.size_diff <= 0.75
+
+
+def test_each_card_clears_and_takes_its_row_heights():
+    wb, card, app = _card()
+    copy = wb.card_copy_open(card.Name)
+    wb.card_copy_fill(copy, "D8", "INR-02", "12345")
+    assert copy.dst.cells[(1, 7)] == "INR-02"
+    # the next worker: a long name wraps on Excel's card (row 5 taller); G1 empty for them
+    calc = app.on_calc
+
+    def calc2():
+        calc()
+        card.heights[5] = 30.0
+        card.cells[(1, 7)] = None
+
+    app.on_calc = calc2
+    wb.card_copy_fill(copy, "D8", "INR-03", "")
+    assert Row(copy.dst, 5).RowHeight == 30.0 and copy.dst.cells.get((1, 7)) is None
+    _check_sizes(card, copy.dst)
+
+
+def test_the_tools_page_setup_on_the_copy():
+    from app.printsetup import PageSetup
+
+    wb, card, app = _card()
+    card.PageSetup.PaperSize, card.PageSetup.Zoom = 11, 85  # Excel's card: A5 at 85 %
+    copy = wb.card_copy_open(card.Name, PageSetup(paper="A4", fit="page", margins="custom", black_white=True))
+    d = copy.dst.PageSetup
+    assert (d.PaperSize, d.Zoom, d.FitToPagesWide, d.FitToPagesTall, d.BlackAndWhite) == (9, False, 1, 1, True)
+    assert (card.PageSetup.PaperSize, card.PageSetup.Zoom) == (11, 85)  # Excel's card: not changed

@@ -11,6 +11,9 @@ from app.main import create_app
 from app.timecards import find_input_cell, time_card_sheets
 
 
+from app.printsetup import PageSetup  # noqa: E402
+
+
 def grid(rows: int, cols: int, cells: dict[str, object]) -> list[list[object]]:
     g = [[None] * cols for _ in range(rows)]
     for addr, v in cells.items():
@@ -262,7 +265,7 @@ def test_print_setup_preview_and_printer(small_snapshot, tmp_path):
         page = {**v["page"], "orientation": "landscape", "paper": "A5", "black_white": True}
         v = c.post("/api/timecards/setup", json={"sheet": sheet, "page": page}).json()
         assert v["page"]["orientation"] == "landscape" and v["page"]["paper"] == "A5"
-        r = c.post("/api/timecards/preview", json={"sheet": sheet, "cell": "E8", "name": "INC-02"})
+        r = c.post("/api/timecards/preview", json={"sheet": sheet, "cell": "E8", "name": "INC-02", "tool_copy": False})
         assert b"[0 0 595 420]" in r.content and b"Black and white" in r.content
         # never a day sheet; never a name not in Labour Detail
         assert c.post("/api/timecards/setup", json={"sheet": "1", "page": page}).status_code == 422
@@ -429,3 +432,27 @@ def test_preview_leaves_no_file(small_snapshot, tmp_path, monkeypatch):
     gone.mkdir()
     (gone / "card.pdf").write_bytes(b"%PDF")
     assert remove_folder(gone) and not gone.exists()
+
+
+def test_the_tools_own_page_setup(small_snapshot, tmp_path):
+    """The tool's copy: A4, fitted on one page, black and white until changed; kept in the tool
+    (per workbook kind and card sheet), never written to Excel's card."""
+    app = practice_app(small_snapshot, tmp_path)
+    sheet = "Time Card (External)"
+    with TestClient(app) as c:
+        fake = app.state.service.workbook
+        fake.page_setups[sheet] = PageSetup(paper="A5", fit="none", zoom=85, black_white=False)  # Excel's card
+        v = c.get("/api/timecards/setup", params={"sheet": sheet, "tool_copy": True}).json()
+        assert (v["page"]["paper"], v["page"]["fit"], v["page"]["black_white"]) == ("A4", "page", True)
+        r = c.post("/api/timecards/preview", json={"sheet": sheet, "cell": "E8", "name": "INC-02"})
+        assert b"[0 0 595 842]" in r.content and b"Black and white" in r.content
+        # changed in the preview: kept in the tool, Excel's card left as it is
+        page = {**v["page"], "orientation": "landscape"}
+        v = c.post("/api/timecards/setup", json={"sheet": sheet, "page": page, "tool_copy": True}).json()
+        assert v["page"]["orientation"] == "landscape" and fake.page_setups[sheet].paper == "A5"
+        assert c.get("/api/timecards/setup", params={"sheet": sheet, "tool_copy": True}).json()["page"]["orientation"] == "landscape"
+        assert c.get("/api/timecards/setup", params={"sheet": sheet}).json()["page"]["paper"] == "A5"
+        # a run uses it
+        c.post("/api/timecards/print", json={"sheet": sheet, "cell": "E8", "names": ["INC-02"], "user": "Clerk"})
+        wait_done(c)
+        assert fake.copy_pages[sheet].orientation == "landscape" and fake.copy_pages[sheet].black_white

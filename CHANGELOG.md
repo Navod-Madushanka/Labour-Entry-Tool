@@ -1,5 +1,26 @@
 # Changelog
 
+## Time cards: the tool's card measures exactly what Excel's card measures; A4 and black and white by default (25 Dec 2026)
+
+- **Exact measurements.** Some printed cards were slightly out of line. Three causes, all fixed:
+  - Excel measures column widths in characters of the workbook's default font, and a new workbook
+    has a different default font and theme (Aptos on newer Excel, where the card uses its own). The
+    tool's card now takes the card workbook's theme fonts and colours and its default font, then
+    sets every column so its width **in points** is Excel's card's (checked and corrected), and
+    every row height in points; hidden rows and columns stay hidden.
+  - The sizes were set after the card was copied in, so a picture or line that moves with its cells
+    could land a little off. Sizes now come first, and every picture, line and box is then put at
+    exactly the place and size it has on Excel's card.
+  - Excel's card can change a row's height for a worker (a long name that wraps); the tool's card
+    kept the first worker's heights. It now takes each card's row heights, and the check stops a
+    card whose heights differ.
+- **The process**, as asked: at the start of a print queue the tool makes its own card from Excel's
+  card once (look, sizes, pictures, page setup). Then for each worker: clear the tool's card, get
+  the values Excel works out on its card, copy them, check them against Excel's card, print.
+- **A4, fitted on one page, black and white** by default for the tool's copy. Its page setup is
+  now the tool's own, kept in the tool for each workbook kind and card sheet; changing it in the
+  preview no longer changes Excel's card. Excel's card (the other choice) keeps its own.
+
 ## Time cards: unseen shapes stay unseen; no card copy kept on the PC (19 Dec 2026)
 
 - **Shapes:** a drawn line or text box made white (the dotted line above "Checked By") no longer

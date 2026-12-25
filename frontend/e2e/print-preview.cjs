@@ -31,13 +31,14 @@ const SHOTS = process.argv[2];
   console.log("first preview:", JSON.stringify(v));
   if (v.name !== "AAA-01" || v.box !== "0 0 595 842") throw new Error("AAA-01 on A4 portrait");
   if (!v.copy || v.epf) throw new Error("the tool's copy by default; no EPF No. on the Internal card");
+  if (!v.bw) throw new Error("the tool's copy: black and white by default");
   // drawn in the page (PDF.js): a page, taller than wide (A4 portrait)
   const shape = async () => dlg.locator("canvas.pdf-page").first().evaluate((c) => c.width / c.height);
   await dlg.locator("canvas.pdf-page").first().waitFor({ timeout: 20000 });
   const r1 = await shape();
   console.log("drawn: width/height", r1.toFixed(2));
   if (!(r1 < 1)) throw new Error("A4 portrait drawn taller than wide");
-  // landscape, A5, black and white: one preview after the changes, and saved
+  // landscape, A5, colour: one preview after the changes, and kept in the tool
   await dlg.getByRole("button", { name: "Landscape" }).click();
   await dlg.getByLabel("Paper size").selectOption("A5");
   await dlg.getByText("Black and white").click();
@@ -45,13 +46,15 @@ const SHOTS = process.argv[2];
   await p.waitForTimeout(1200);
   console.log("after the changes:", JSON.stringify(previews[previews.length - 1]), "| previews made:", previews.length);
   v = previews[previews.length - 1];
-  if (v.box !== "0 0 595 420" || !v.bw) throw new Error("the preview follows the settings");
+  if (v.box !== "0 0 595 420" || v.bw) throw new Error("the preview follows the settings");
   if (previews.length > 3) throw new Error("quick changes make one preview, not one each");
   await p.waitForFunction(() => { const c = document.querySelector("canvas.pdf-page"); return c && c.width > c.height; }, null, { timeout: 10000 });
   console.log("drawn after: width/height", (await shape()).toFixed(2), "(landscape)");
-  const saved = await (await p.request.get(BASE + "api/timecards/setup?sheet=" + encodeURIComponent("Time Card (Internal)"))).json();
-  console.log("saved page setup:", JSON.stringify(saved.page));
-  if (saved.page.orientation !== "landscape" || saved.page.paper !== "A5" || !saved.page.black_white) throw new Error("saved with the card");
+  const saved = await (await p.request.get(BASE + "api/timecards/setup?tool_copy=true&sheet=" + encodeURIComponent("Time Card (Internal)"))).json();
+  console.log("the tool's page setup:", JSON.stringify(saved.page));
+  if (saved.page.orientation !== "landscape" || saved.page.paper !== "A5" || saved.page.black_white) throw new Error("kept in the tool");
+  const excels = await (await p.request.get(BASE + "api/timecards/setup?sheet=" + encodeURIComponent("Time Card (Internal)"))).json();
+  if (excels.page.paper !== "A4" || excels.page.orientation !== "portrait") throw new Error("Excel's card not changed");
   // ▶: the next worker
   await dlg.getByRole("button", { name: "Next worker" }).click();
   v = await last(previews.length + 1);

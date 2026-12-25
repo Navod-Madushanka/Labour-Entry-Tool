@@ -19,6 +19,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.api.entries import EXCEL_WAIT, STUCK, busy_text, run_service
+from app.books import workbook_kind
 from app.excel.adapter import WorkbookError
 from app.printsetup import PageSetup, PrintSetupView
 from app.service import EntryService, TimeCardSheet
@@ -92,12 +93,43 @@ class _Part:
     """Cards to print from one workbook: its service, card sheet, calling name cell and names."""
 
     def __init__(self, workbook: str | None, service: EntryService, sheet: str, cell: str,
-                 names: list[str], copies: int, copy: bool = False, epf: bool | None = None) -> None:  # fmt: skip
+                 names: list[str], copies: int, copy: bool = False, epf: bool | None = None,
+                 page: PageSetup | None = None) -> None:  # fmt: skip
         self.workbook, self.service, self.sheet, self.cell = workbook, service, sheet, cell
         self.names, self.copies, self.copy, self.epf = list(names), copies, copy, epf
+        self.page = page  # the tool's page setup saved for this card (None: the defaults)
 
     def rest(self, names: list[str]) -> "_Part":
-        return _Part(self.workbook, self.service, self.sheet, self.cell, names, self.copies, self.copy, self.epf)
+        return _Part(self.workbook, self.service, self.sheet, self.cell, names, self.copies, self.copy,
+                     self.epf, self.page)  # fmt: skip
+
+
+# --- the tool's page setup for its copy of a card, kept per workbook kind and card sheet ------------
+
+CARD_PAGES = "card_pages"
+
+
+def _kind_of(request: Request, service: EntryService) -> str:
+    for name, book in getattr(request.app.state.session, "books", {}).items():
+        if book.service is service:
+            return workbook_kind(name)
+    return "_"
+
+
+def _saved_page(request: Request, service: EntryService, sheet: str) -> PageSetup | None:
+    saved = request.app.state.session.settings.get_key(CARD_PAGES).get(_kind_of(request, service), {}).get(sheet)
+    try:
+        return PageSetup(**saved) if saved else None
+    except Exception:  # an old or damaged entry: the defaults
+        return None
+
+
+def _save_page(request: Request, service: EntryService, sheet: str, page: PageSetup) -> None:
+    settings = request.app.state.session.settings
+    kind = _kind_of(request, service)
+    pages = settings.get_key(CARD_PAGES).get(kind, {})
+    pages[sheet] = page.model_dump()
+    settings.set_key(CARD_PAGES, **{kind: pages})
 
 
 def _state(request: Request) -> _State:
@@ -203,7 +235,8 @@ async def start(body: PrintRequest, request: Request) -> Job:
                 raise HTTPException(422, f"{body.printer} is not a printer on this PC.")
         st.stop.clear()
         st.pause.clear()
-        parts = [_Part(None, service, body.sheet, body.cell, body.names, body.copies, body.tool_copy, body.epf)]
+        parts = [_Part(None, service, body.sheet, body.cell, body.names, body.copies, body.tool_copy, body.epf,
+                       _saved_page(request, service, body.sheet))]  # fmt: skip
         st.printer = body.printer
         st.job = Job(running=True, practice=service.mode == "demo", sheet=body.sheet,
                      total=len(body.names), user=body.user, tool_copy=body.tool_copy)  # fmt: skip
@@ -238,7 +271,7 @@ async def start_all(body: PrintAllRequest, request: Request) -> Job:
             if missing:
                 raise HTTPException(422, f"Not in Labour Detail of {part.workbook}: {', '.join(missing[:10])}")
             parts.append(_Part(part.workbook, service, part.sheet, part.cell, part.names, body.copies,
-                               body.tool_copy, body.epf))  # fmt: skip
+                               body.tool_copy, body.epf, _saved_page(request, service, part.sheet)))  # fmt: skip
         if body.printer:
             printers, _ = await asyncio.wait_for(
                 request.app.state.get_worker().run(lambda s: s.workbook.printers(), parts[0].service), EXCEL_WAIT)
@@ -273,6 +306,8 @@ def _run(st: _State, worker, parts: list[_Part], printer: str | None = None) -> 
     for n, part in enumerate(parts):
         job.workbook, job.sheet = part.workbook, part.sheet
         try:
+            if part.copy:  # the tool's page setup for this card (A4, fitted, black and white by default)
+                worker.call(part.service.card_page, part.sheet, part.page)
             original = worker.call(part.service.timecard_cell, part.sheet, part.cell)
         except Exception as exc:
             job.error = f"{part.workbook or part.sheet}: {exc}"
@@ -374,21 +409,34 @@ async def all_books(request: Request) -> list[BookCards]:
 
 
 @router.get("/setup", response_model=PrintSetupView)
-async def print_setup(request: Request, sheet: str = Query(...)) -> PrintSetupView:
-    return await run_service(request, lambda s: s.print_setup(sheet))
+async def print_setup(request: Request, sheet: str = Query(...), tool_copy: bool = False) -> PrintSetupView:
+    """The printers and a page setup: the tool's copy's (``tool_copy``), else Excel's card's."""
+    if not tool_copy:
+        return await run_service(request, lambda s: s.print_setup(sheet))
+    service = request.app.state.get_service()
+    saved = _saved_page(request, service, sheet)
+    if _state(request).job.running:  # shown, not applied: the run has its own
+        return await run_service(request, lambda s: s.print_setup(sheet, saved))
+    return await run_service(request, lambda s: s.print_setup(sheet, s.card_page(sheet, saved)))
 
 
 class SetupRequest(BaseModel):
     sheet: str
     page: PageSetup
+    tool_copy: bool = False  # the tool's copy's page setup (kept in the tool), else Excel's card's
 
 
 @router.post("/setup", response_model=PrintSetupView)
 async def set_print_setup(body: SetupRequest, request: Request) -> PrintSetupView:
-    """The card's page setup, saved in the workbook (Excel prints the same from Excel)."""
+    """The tool's copy's page setup, kept in the tool; or Excel's card's, saved in the workbook."""
     if _state(request).job.running:
         raise HTTPException(409, "Cards are printing: wait until they are done.")
-    return await run_service(request, lambda s: s.set_print_setup(body.sheet, body.page))
+    if not body.tool_copy:
+        return await run_service(request, lambda s: s.set_print_setup(body.sheet, body.page))
+    service = request.app.state.get_service()
+    view = await run_service(request, lambda s: s.print_setup(body.sheet, s.card_page(body.sheet, body.page)))
+    _save_page(request, service, body.sheet, body.page)
+    return view
 
 
 class PreviewRequest(BaseModel):
@@ -404,7 +452,11 @@ async def preview(body: PreviewRequest, request: Request) -> Response:
     """The card as it will print for this worker: Excel's print as a PDF."""
     if _state(request).job.running:
         raise HTTPException(409, "Cards are printing: the preview comes back when they are done.")
+    saved = _saved_page(request, request.app.state.get_service(), body.sheet) if body.tool_copy else None
+
     def make(s):
+        if body.tool_copy:
+            s.card_page(body.sheet, saved)
         return s.timecard_preview(body.sheet, body.cell, body.name, body.tool_copy, body.epf), s.last_epf
 
     data, epf = await run_service(request, make)

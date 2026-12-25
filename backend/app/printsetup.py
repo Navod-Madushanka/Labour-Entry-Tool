@@ -1,7 +1,8 @@
 """Printing time cards from the tool: the printer and the card's page setup, and a preview.
 
-The page setup is the time card sheet's own (Excel's Page Layout): set from the tool, it is saved
-in the workbook, so Excel prints the same whether from the tool or from Excel. The preview is
+Two page setups: the tool's copy of a card (app/cardcopy.py) has its own, kept in the tool for each
+workbook kind and card sheet (A4, fitted on one page, black and white until changed); Excel's card
+(the other choice) uses the time card sheet's own (Excel's Page Layout), saved in the workbook. The preview is
 Excel's own print of the card as a PDF, with a worker's calling name in it: exactly what will come
 out of the printer. Two things Excel cannot set are left to the printer's own settings: printing on
 both sides, and the paper tray.
@@ -36,6 +37,11 @@ class PageSetup(BaseModel):
     center_h: bool = True
     center_v: bool = False
     black_white: bool = False
+
+
+# the tool's copy of a card, until changed in the preview: A4, the card fitted on one page, black and
+# white (orientation, margins and centring as on Excel's card)
+TOOL_DEFAULTS = {"paper": "A4", "fit": "page", "black_white": True}
 
 
 class PrintSetupView(BaseModel):
