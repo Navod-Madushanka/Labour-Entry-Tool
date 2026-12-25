@@ -349,6 +349,10 @@ def _card():
     card.fonts.update({(12, 8): 16777215, (9, 7): 16777215})
     card.fills[(9, 7)] = 0x404040
     card.borders[(12, 8, 8)] = (16777215, -4118)
+    for c in range(2, 10):  # the card's frame: a line along the bottom of row 12 and right of column I
+        card.borders[(12, c, 9)] = (0, 1)
+    for r in range(1, 13):
+        card.borders[(r, 9, 10)] = (0, 1)
     # the card's sizes: column A narrow, the others of their own widths; the title row taller
     card.widths.update({1: 1.71, 2: 6.0, 3: 9.29, 4: 9.29, 5: 7.57, 6: 8.0, 7: 10.14, 8: 12.0, 9: 12.0})
     card.heights.update({3: 21.0, 4: 18.0})
@@ -524,7 +528,26 @@ def test_no_print_area_the_empty_rows_around_the_card_are_left_out():
     wb, card, app = _card()
     card.PageSetup.PrintArea = ""
     card.used = "$A$1:$J$20"  # empty rows 13 to 20, columns A and J empty
-    card.borders[(5, 9, 10)] = (0, 1)  # column I: no value, but the card's right-hand line
     copy = wb.card_copy_open(card.Name)
     assert copy.area == "B1:I12"
     assert TOOL_DEFAULTS["center_v"] and TOOL_DEFAULTS["center_h"] and TOOL_DEFAULTS["margins"] == "normal"
+
+
+def test_empty_rows_at_the_top_of_the_print_area_are_left_out():
+    """An empty row at the top of the print area (or a row of text made white) sat the card low on
+    the page: Excel centres what it prints, empty rows too. The EPF row stays when the EPF No. is
+    printed; on a card printed without it, an EPF row with nothing else in it is left out."""
+    wb, card, app = _card()
+    card.PageSetup.PrintArea = "$B$1:$I$12"
+    wb_on = wb.card_copy_open(card.Name)
+    assert wb_on.area.startswith("B1:")  # the EPF row: the EPF No. goes in D1
+    # an empty row above everything: the print area starting one row higher on another card
+    card2_wb, card2, _ = _card()
+    for (r, c), v in list(card2.cells.items()):
+        if r == 1:
+            card2.cells.pop((r, c))
+    card2.formulas.discard((1, 7))
+    card2.borders.pop((1, 9, 10))  # the frame starts at row 2
+    card2.PageSetup.PrintArea = "$B$1:$I$12"
+    off = card2_wb.card_copy_open(card2.Name, None, False)
+    assert off.area.startswith("B2:"), off.area

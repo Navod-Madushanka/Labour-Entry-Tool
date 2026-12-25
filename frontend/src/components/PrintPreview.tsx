@@ -244,6 +244,23 @@ export function PrintPreview({ sheet, cell, names, copies: copies0, onPrint, onC
                 <label className="check small">
                   <input type="checkbox" checked={page.center_v} onChange={(e) => set({ center_v: e.target.checked })} /> Centre down the page
                 </label>
+                {toolCopy && (
+                  <label className="small" title="For a printer that prints a little low (or high): moves the card up; a minus number moves it down.">
+                    Move up (mm){" "}
+                    <input
+                      type="number"
+                      min={-30}
+                      max={30}
+                      step={1}
+                      style={{ width: "5em" }}
+                      value={page.shift_up_mm ?? 0}
+                      onChange={(e) => {
+                        const v = Number(e.currentTarget.value);
+                        if (Number.isFinite(v)) set({ shift_up_mm: Math.max(-30, Math.min(30, v)) });
+                      }}
+                    />
+                  </label>
+                )}
               </fieldset>
               <label className="check small">
                 <input type="checkbox" checked={page.black_white} onChange={(e) => set({ black_white: e.target.checked })} /> Black and white

@@ -181,12 +181,12 @@ class FakeWorkbook:
         self.page_setups[sheet] = page
 
     # practice: the tool's copy of a card (app/cardcopy.py), drawn like the preview below
-    def card_copy_open(self, sheet: str, page=None):
+    def card_copy_open(self, sheet: str, page=None, epf_on: bool = True):
         from app.cardcopy import CardCopy
 
         self.copies_open.append(sheet)
         self.copy_pages[sheet] = page
-        return CardCopy(sheet=sheet, area="A1:K45", epf_cell="D1")
+        return CardCopy(sheet=sheet, area="A1:K45", epf_cell="D1", epf_on=epf_on)
 
     def card_copy_fill(self, copy, cell: str, calling_name: str, epf) -> None:
         from app.cardcopy import CardCheckError
@@ -229,6 +229,7 @@ class FakeWorkbook:
             f"Paper: {page.paper or 'as set'} {page.orientation}, {fit}, {page.margins} margins",
             "Black and white" if page.black_white else "Colour",
             f"Printer: {self.printer}",
+            *([f"Moved up {page.shift_up_mm:g} mm"] if getattr(page, "shift_up_mm", 0) else []),
             "",
             "Practice copy: a stand-in for " + ("the tool's copy of the card." if copy else "Excel's print of the card."),
         ]

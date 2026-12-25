@@ -439,6 +439,7 @@ export interface PageSetup {
   center_h: boolean;
   center_v: boolean;
   black_white: boolean;
+  shift_up_mm?: number; // the tool's copy only: the card moved up (negative: down)
 }
 
 export interface PrintSetupView {

@@ -345,9 +345,13 @@ def _apply_page(ps: Any, page) -> None:
     ps.BlackAndWhite = page.black_white
 
 
-def _trim_area(src: Any, area: str) -> str:
-    """The used range without the empty rows and columns around the card: no value, no fill, no
-    line and no picture in them (formatting left far below the card stretches the used range)."""
+def _visible_extent(src: Any, dst: Any, area: str, blank: set, keep: set) -> str:
+    """The card's print area without empty rows and columns at its edges: Excel centres what it
+    prints, empty rows included, so an empty row at the top sat the card low on the page. Empty:
+    no value that can be seen (text made white counts as none), no formula that can be seen, no
+    line that can be seen, no fill, no picture or drawn shape. ``keep``: cells that count as filled
+    (the EPF No. box, when the EPF No. is printed). Values and formulas from the card; lines, fill and
+    shapes from the tool's copy (white lines and shapes already taken off there)."""
     rng = src.Range(area)
     top, left = int(rng.Row), int(rng.Column)
     bottom, right = top + int(rng.Rows.Count) - 1, left + int(rng.Columns.Count) - 1
@@ -356,43 +360,62 @@ def _trim_area(src: Any, area: str) -> str:
     r0, c0 = top, left  # where the values start (top and left move as rows go)
     shapes = []
     try:
-        for i in range(1, int(src.Shapes.Count) + 1):
-            s = src.Shapes.Item(i)
+        for i in range(1, int(dst.Shapes.Count) + 1):
+            s = dst.Shapes.Item(i)
             shapes.append((int(s.TopLeftCell.Row), int(s.BottomRightCell.Row),
                            int(s.TopLeftCell.Column), int(s.BottomRightCell.Column)))  # fmt: skip
     except Exception:
         pass
 
-    def bare(r1: int, c1: int, r2: int, c2: int, edges: tuple[int, ...]) -> bool:
+    def seen(r1: int, c1: int, r2: int, c2: int, edges: tuple[int, ...]) -> bool:
         for r in range(r1, r2 + 1):
             for c in range(c1, c2 + 1):
                 v = rows[r - r0][c - c0] if r - r0 < len(rows) and c - c0 < len(rows[r - r0]) else None
-                if v not in (None, ""):
-                    return False
+                at = f"{index_to_col(c)}{r}"
+                if at in keep or (v not in (None, "") and not str(v).isspace() and at not in blank):
+                    return True
         if any(a <= r2 and b >= r1 and x <= c2 and y >= c1 for a, b, x, y in shapes):
-            return False
-        part = src.Range(f"{index_to_col(c1)}{r1}:{index_to_col(c2)}{r2}")
+            return True
+        addr = f"{index_to_col(c1)}{r1}:{index_to_col(c2)}{r2}"
         try:
-            if int(part.Interior.Pattern) != -4142 and part.Interior.Pattern is not None:
-                return False
-            if part.Interior.Pattern is None:  # some cells filled
-                return False
-            for e in edges:  # a line shared with the card's edge counts for the card, not this row
-                if part.Borders(e).LineStyle != -4142:
-                    return False
-        except Exception:
-            return False
-        return True
+            if src.Range(addr).HasFormula is not False:  # some formulas: seen unless made white
+                for r in range(r1, r2 + 1):
+                    for c in range(c1, c2 + 1):
+                        if src.Cells(r, c).HasFormula and f"{index_to_col(c)}{r}" not in blank:
+                            return True
+            part = dst.Range(addr)
+            fill = part.Interior
+            if fill.Pattern is None or (int(fill.Pattern) != -4142 and not _whiteish(fill.Color)):
+                return True
+            for e in edges:  # a line shared with the card's edge belongs to the card, not this row
+                b = part.Borders(e)
+                if b.LineStyle is None or (b.LineStyle != -4142 and not _whiteish(b.Color)):
+                    return True
+        except Exception:  # Excel would not say: kept
+            return True
+        return False
 
-    while bottom > top and bare(bottom, left, bottom, right, (7, 9, 10, 11)):
+    while bottom > top and not seen(bottom, left, bottom, right, (7, 9, 10, 11)):
         bottom -= 1
-    while top < bottom and bare(top, left, top, right, (7, 8, 10, 11)):
+    while top < bottom and not seen(top, left, top, right, (7, 8, 10, 11)):
         top += 1
-    while right > left and bare(top, right, bottom, right, (8, 9, 10, 12)):
+    while right > left and not seen(top, right, bottom, right, (8, 9, 10, 12)):
         right -= 1
-    while left < right and bare(top, left, bottom, left, (7, 8, 9, 12)):
+    while left < right and not seen(top, left, bottom, left, (7, 8, 9, 12)):
         left += 1
     return f"{index_to_col(left)}{top}:{index_to_col(right)}{bottom}"
+
+
+def _shift_up(ps: Any, mm: float) -> None:
+    """The card moved up (down when negative) on the page by this many millimetres: the top margin
+    less, the bottom margin more (centred down the page, the card moves by the same)."""
+    if not mm:
+        return
+    pts = mm * 72 / 25.4
+    top, bottom = float(ps.TopMargin), float(ps.BottomMargin)
+    pts = max(-bottom, min(top, pts))  # never a margin below nothing
+    ps.TopMargin = top - pts
+    ps.BottomMargin = bottom + pts
 
 
 def _match_look(src_book: Any, dst_book: Any) -> None:
@@ -884,7 +907,7 @@ class XlwingsWorkbook:
 
     # --- the tool's copy of a time card (app/cardcopy.py) ---
 
-    def card_copy_open(self, sheet: str, page=None):
+    def card_copy_open(self, sheet: str, page=None, epf_on: bool = True):
         """A hidden workbook of the tool's own, with the card's look: its formats (merged cells,
         borders, fonts), column widths, row heights, pictures and page setup. Excel refusing to
         copy from the protected card: said, and the card prints as before."""
@@ -900,16 +923,13 @@ class XlwingsWorkbook:
             ps = src.api.PageSetup
             # A1:K45 only: Excel can give the print area with the sheet's name ('Time Card'!$B$1:$I$42),
             # which on the copy would point back at the card itself
-            set_area = str(ps.PrintArea or "")
-            area = set_area or str(src.api.UsedRange.Address)
+            area = str(ps.PrintArea or "") or str(src.api.UsedRange.Address)
             area = area.split(",")[0].split("!")[-1].replace("$", "").replace("'", "").strip()
             if not re.fullmatch(r"[A-Z]{1,3}\d+(:[A-Z]{1,3}\d+)?", area):
                 raise WorkbookError(f"{sheet}: print area {area!r} not understood. Choose \"Excel's card\".")
             if ":" not in area:
                 area = f"{area}:{area}"
-            if not set_area:  # no print area: the used range, less empty rows and columns around the
-                area = _trim_area(src.api, area)  # card (they would push it off the middle)
-            if epf_cell:  # the EPF row above the print area: printed too
+            if epf_cell and epf_on:  # the EPF row above the print area: printed when the EPF No. is
                 er = int(re.search(r"\d+", epf_cell).group())
                 top_m = re.match(r"([A-Z]+)(\d+)(.*)", area)
                 if er < int(top_m.group(2)):
@@ -962,7 +982,7 @@ class XlwingsWorkbook:
                 for prop in ("Orientation", "PaperSize", "LeftMargin", "RightMargin", "TopMargin",
                              "BottomMargin", "HeaderMargin", "FooterMargin", "CenterHorizontally",
                              "CenterVertically", "BlackAndWhite", "PrintGridlines", "PrintHeadings",
-                             "Order", "FirstPageNumber", "PrintTitleRows", "PrintTitleColumns",
+                             "Order", "FirstPageNumber",
                              "DifferentFirstPageHeaderFooter", "OddAndEvenPagesHeaderFooter",
                              "ScaleWithDocHeaderFooter", "AlignMarginsHeaderFooter"):  # fmt: skip
                     try:
@@ -1000,6 +1020,12 @@ class XlwingsWorkbook:
                     d.FitToPagesTall = ps.FitToPagesTall
                 if page is not None:  # the tool's own page setup for this card (A4, fit, black and white)
                     _apply_page(d, page)
+                    _shift_up(d, getattr(page, "shift_up_mm", 0.0))
+                try:  # one card on one page: no rows repeated at its top (they sat it low)
+                    d.PrintTitleRows = ""
+                    d.PrintTitleColumns = ""
+                except Exception:
+                    pass
                 d.PrintArea = area
             finally:
                 try:
@@ -1010,7 +1036,11 @@ class XlwingsWorkbook:
             _hide_unseen_shapes(dst)  # a white line or text box: not printed black in black and white
             if bool(d.BlackAndWhite):  # Excel prints white lines black too: not on the copy
                 self._clear_white_borders(dst, area)
-            return CardCopy(sheet=sheet, area=area, epf_cell=epf_cell, book=nb, dst=dst,
+            # what is printed, centred: without empty rows and columns at the edges
+            keep = {epf_cell} if epf_cell and epf_on else set()
+            area = _visible_extent(src.api, dst.api, area, blank, keep)
+            d.PrintArea = area
+            return CardCopy(sheet=sheet, area=area, epf_cell=epf_cell, book=nb, dst=dst, epf_on=epf_on,
                             hidden=self._under_merges(dst, area), blank=blank, size_diff=size_diff)  # fmt: skip
 
         return self._com(build, timeout=max(self.busy_timeout, 60.0), transient=False)

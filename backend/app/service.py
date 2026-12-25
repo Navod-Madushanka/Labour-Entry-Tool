@@ -1293,10 +1293,13 @@ class EntryService:
     def _fill_copy(self, sheet: str, cell: str, calling_name: str, epf: bool | None):
         from app.timecards import wants_epf
 
-        card = self._card_copies.get(sheet)
-        if card is None:
-            card = self._card_copies[sheet] = self.workbook.card_copy_open(sheet, self._card_pages.get(sheet))
         want = wants_epf(sheet) if epf is None else epf
+        card = self._card_copies.get(sheet)
+        if card is not None and card.epf_on != want:  # the EPF row printed or not: made again
+            self.close_card_copies(sheet)
+            card = None
+        if card is None:
+            card = self._card_copies[sheet] = self.workbook.card_copy_open(sheet, self._card_pages.get(sheet), want)
         value = self.epf_of(calling_name) if want and card.epf_cell else None
         self.workbook.card_copy_fill(card, cell, calling_name, value)
         self.last_epf = {"wanted": want, "cell": card.epf_cell, "value": value}
@@ -1321,7 +1324,8 @@ class EntryService:
 
         card = self._card_copies.get(sheet)
         if card is None:
-            card = self._card_copies[sheet] = self.workbook.card_copy_open(sheet, self._card_pages.get(sheet))
+            card = self._card_copies[sheet] = self.workbook.card_copy_open(sheet, self._card_pages.get(sheet),
+                                                                           wants_epf(sheet))  # fmt: skip
         return {"epf_cell": card.epf_cell, "epf_default": wants_epf(sheet)}
 
     def close_card_copies(self, sheet: str | None = None) -> None:

@@ -256,7 +256,8 @@ def test_print_setup_preview_and_printer(small_snapshot, tmp_path):
         assert v["practice"] and v["printer"] == "Practice printer (nothing prints)"
         assert "Microsoft Print to PDF" in v["printers"]
         assert v["page"] == {"orientation": "portrait", "paper": "A4", "fit": "page", "zoom": 100,
-                             "margins": "normal", "center_h": True, "center_v": False, "black_white": False}  # fmt: skip
+                             "margins": "normal", "center_h": True, "center_v": False, "black_white": False,
+                                 "shift_up_mm": 0.0}  # fmt: skip
         # the preview: a PDF of the card, A4 portrait
         r = c.post("/api/timecards/preview", json={"sheet": sheet, "cell": "E8", "name": "INC-02"})
         assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"

@@ -37,6 +37,9 @@ class PageSetup(BaseModel):
     center_h: bool = True
     center_v: bool = False
     black_white: bool = False
+    # the tool's copy only: the card moved up (negative: down) on the page, for a printer that
+    # prints a little low or high
+    shift_up_mm: float = Field(0.0, ge=-30, le=30)
 
 
 # the tool's copy of a card, until changed in the preview: A4, the card fitted on one page, black and

@@ -1,5 +1,20 @@
 # Changelog
 
+## Time cards: no empty space above the card; Move up (mm) (25 Dec 2026)
+
+- **Fixed:** still more room above the card than below. Excel centres everything it prints, empty
+  rows included, so empty space inside the print area moved the card:
+  - The EPF row above the print area was added to every copy, also when no EPF No. is printed
+    (the Internal card): an empty row at the top. It is added only when the EPF No. is printed.
+  - Rows repeated at the top of each page (Excel's print titles) were copied: one card is one page,
+    they are no longer used on the tool's copy.
+  - Empty rows and columns at the edges of the print area (no value that can be seen, no line, no
+    fill, no picture; text made white counts as empty) are left out on the tool's copy, so what is
+    centred is what prints.
+- **Move up (mm)**, in the preview's page setup for the tool's copy: for a printer that prints a
+  little low or high, moves the card up (a minus number moves it down). Kept with the tool's page
+  setup.
+
 ## Time cards: the tool's card sits in the middle of the A4 page (25 Dec 2026)
 
 - **Fixed:** printed with the defaults, the card sat low on the page. The tool's copy kept Excel's
