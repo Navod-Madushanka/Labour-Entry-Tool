@@ -1019,8 +1019,7 @@ class XlwingsWorkbook:
                     d.FitToPagesWide = ps.FitToPagesWide
                     d.FitToPagesTall = ps.FitToPagesTall
                 if page is not None:  # the tool's own page setup for this card (A4, fit, black and white)
-                    _apply_page(d, page)
-                    _shift_up(d, getattr(page, "shift_up_mm", 0.0))
+                    _apply_page(d, page)  # Move up (mm): after the card is measured (card_copy_centre)
                 try:  # one card on one page: no rows repeated at its top (they sat it low)
                     d.PrintTitleRows = ""
                     d.PrintTitleColumns = ""
@@ -1232,6 +1231,63 @@ class XlwingsWorkbook:
         wait = max(self.busy_timeout, PRINT_PATIENCE)
         self._com(lambda: copy.dst.api.PrintOut(Copies=copies), timeout=wait, transient=False)
         self._wait_ready(app, wait)
+
+    def card_copy_centre(self, copy, shift_up_mm: float = 0.0):
+        """Put the tool's card in the middle of the page by measuring it: saved as a PDF exactly as
+        it prints, the ink found on the page, the margins moved so the space above equals the
+        space below and left equals right (their sum kept: the size on paper does not change),
+        measured again, at most three times. Down the page and across only where the page setup
+        says centre. Then ``shift_up_mm`` (for a printer that prints low). Returns where the card
+        is (app.inkbox.InkBox), None if it could not be measured (Excel's centring stays)."""
+        import tempfile
+
+        from app import inkbox
+        from app.cardcopy import remove_folder
+
+        if not inkbox.available():
+            return None
+        folder = Path(tempfile.mkdtemp(prefix="ltc-"))
+        try:
+            def measure():
+                pdf = folder / "m.pdf"
+                pdf.unlink(missing_ok=True)
+                self.card_copy_pdf(copy, pdf)
+                return inkbox.ink_box(pdf)
+
+            def move(ps, down: float, right: float) -> None:
+                if ps.CenterVertically and abs(down) >= 0.5:
+                    top, bottom = float(ps.TopMargin), float(ps.BottomMargin)
+                    d = max(-bottom, min(top, down))
+                    ps.TopMargin, ps.BottomMargin = top - d, bottom + d
+                if ps.CenterHorizontally and abs(right) >= 0.5:
+                    left, right_m = float(ps.LeftMargin), float(ps.RightMargin)
+                    d = max(-right_m, min(left, right))
+                    ps.LeftMargin, ps.RightMargin = left - d, right_m + d
+
+            ps = copy.dst.api.PageSetup
+            box = None
+            for _ in range(3):
+                box = self._com(measure, timeout=max(self.busy_timeout, 60.0), transient=False)
+                if box is None:
+                    return None
+                down, right = box.off_centre()
+                if (abs(down) < 0.7 or not ps.CenterVertically) and (abs(right) < 0.7 or not ps.CenterHorizontally):
+                    break
+                self._com(lambda: move(ps, down, right))
+            else:
+                box = self._com(measure, timeout=max(self.busy_timeout, 60.0), transient=False)
+            if shift_up_mm:
+                self._com(lambda: _shift_up(ps, shift_up_mm))
+            try:
+                copy.book.api.Saved = True
+            except Exception:
+                pass
+            return box
+        except Exception as exc:  # measuring is a help: printing goes on with Excel's centring
+            log.warning("time card %s: not measured (%s); Excel's centring used", copy.sheet, exc)
+            return None
+        finally:
+            remove_folder(folder)
 
     def card_copy_pdf(self, copy, path: Path) -> None:
         self._com(lambda: copy.dst.api.ExportAsFixedFormat(0, str(Path(path).resolve()), 0, True, False),

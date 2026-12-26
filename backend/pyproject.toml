@@ -15,6 +15,7 @@ dependencies = [
     "pyxlsb>=1.0.10",
     "python-calamine>=0.3",  # fast .xlsb reading of the day sheets (falls back to pyxlsb)
     "openpyxl>=3.1",
+    "pypdfium2>=4.30",  # measures the tool's time card on the page (app/inkbox.py)
     "xlwings>=0.31; sys_platform == 'win32'",
     "pywin32>=306; sys_platform == 'win32'",
 ]

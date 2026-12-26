@@ -38,6 +38,9 @@ const SHOTS = process.argv[2];
   const r1 = await shape();
   console.log("drawn: width/height", r1.toFixed(2));
   if (!(r1 < 1)) throw new Error("A4 portrait drawn taller than wide");
+  const placed = await dlg.getByTestId("card-place").textContent({ timeout: 10000 });
+  console.log("placed:", placed);
+  if (!/put in the middle: top [\d.]+ mm, bottom [\d.]+ mm/.test(placed)) throw new Error("measured on the page");
   // landscape, A5, colour: one preview after the changes, and kept in the tool
   await dlg.getByRole("button", { name: "Landscape" }).click();
   await dlg.getByLabel("Paper size").selectOption("A5");

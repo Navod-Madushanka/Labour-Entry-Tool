@@ -447,6 +447,7 @@ def test_the_tools_own_page_setup(small_snapshot, tmp_path):
         assert (v["page"]["paper"], v["page"]["fit"], v["page"]["black_white"]) == ("A4", "page", True)
         r = c.post("/api/timecards/preview", json={"sheet": sheet, "cell": "E8", "name": "INC-02"})
         assert b"[0 0 595 842]" in r.content and b"Black and white" in r.content
+        assert r.headers["X-Card-Place"].startswith("top 21.2 mm, bottom 21.2 mm")  # measured: in the middle
         # changed in the preview: kept in the tool, Excel's card left as it is
         page = {**v["page"], "orientation": "landscape"}
         v = c.post("/api/timecards/setup", json={"sheet": sheet, "page": page, "tool_copy": True}).json()

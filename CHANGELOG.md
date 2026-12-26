@@ -1,5 +1,21 @@
 # Changelog
 
+## Time cards: the tool's card is measured on the page and put in the middle (26 Dec 2026)
+
+- Excel's own centring could still leave more room above the card than below: it centres what is
+  in the print area, also what does not show on paper. Now, before the first card of a card sheet
+  prints (and for the preview), the tool saves its card as a PDF exactly as it would print, finds
+  where the ink is on the page, and moves the margins until the space above equals the space
+  below and left equals right; then measures again to check (at most three times). The margins'
+  sums stay the same, so the card's size on paper does not change. This works for every kind of
+  time card, without settings.
+- The preview shows what was measured: "Measured on the page and put in the middle: top … mm,
+  bottom … mm, left … mm, right … mm".
+- Only where the page setup says centre (across, down the page: on by default). **Move up (mm)**
+  is added after the measuring, for a printer that itself prints a little low or high.
+- The measuring uses pypdfium2 (the PDF engine in Chrome), now in the Windows package; the
+  package's self-test checks it. If a card cannot be measured, it prints with Excel's centring.
+
 ## Time cards: no empty space above the card; Move up (mm) (25 Dec 2026)
 
 - **Fixed:** still more room above the card than below. Excel centres everything it prints, empty

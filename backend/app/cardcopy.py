@@ -32,7 +32,9 @@ class CardCopy:
     # company stopped using): left empty on the copy, so black and white does not print them black
     blank: set = field(default_factory=set)
     epf_on: bool = True  # made for printing the EPF No. (its row kept in the print area)
-    size_diff: float = 0.0  # the largest column width difference left with Excel's card, in points
+    size_diff: float = 0.0
+    measured: bool = False  # put in the middle of the page by measuring it (once, on the first card)
+    ink: object = None  # app.inkbox.InkBox: where the card is on the page after that  # the largest column width difference left with Excel's card, in points
 
 
 from app.excel.adapter import WorkbookError  # noqa: E402

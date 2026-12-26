@@ -1302,7 +1302,14 @@ class EntryService:
             card = self._card_copies[sheet] = self.workbook.card_copy_open(sheet, self._card_pages.get(sheet), want)
         value = self.epf_of(calling_name) if want and card.epf_cell else None
         self.workbook.card_copy_fill(card, cell, calling_name, value)
-        self.last_epf = {"wanted": want, "cell": card.epf_cell, "value": value}
+        if not card.measured:  # once a card: measured on paper and put in the middle of the page
+            card.measured = True
+            page = self._card_pages.get(sheet)
+            card.ink = self.workbook.card_copy_centre(card, getattr(page, "shift_up_mm", 0.0) if page else 0.0)
+            if card.ink is not None:
+                log.info("time card %s: in the middle of the page (%s)", sheet, card.ink.mm())
+        self.last_epf = {"wanted": want, "cell": card.epf_cell, "value": value,
+                         "ink": card.ink.mm() if card.ink is not None else None}  # fmt: skip
         return card, not want or bool(value)
 
     def card_page(self, sheet: str, saved=None):

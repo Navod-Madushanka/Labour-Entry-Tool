@@ -466,6 +466,8 @@ async def preview(body: PreviewRequest, request: Request) -> Response:
 
         headers["X-Epf-Cell"] = epf["cell"] or ""
         headers["X-Epf"] = quote(epf["value"] or "")
+    if epf and epf.get("ink"):  # where the tool's card is on the page, measured
+        headers["X-Card-Place"] = epf["ink"]
     return Response(data, media_type="application/pdf", headers=headers)
 
 

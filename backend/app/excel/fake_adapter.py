@@ -201,6 +201,12 @@ class FakeWorkbook:
         self.printed_on.append(self.printer)
         self.copy_prints.append((copy.sheet, copy.filled["name"], copy.filled["epf"]))
 
+    def card_copy_centre(self, copy, shift_up_mm: float = 0.0):
+        from app.inkbox import InkBox
+
+        self.centred = getattr(self, "centred", []) + [copy.sheet]
+        return InkBox(page_w=595, page_h=842, top=60, bottom=60, left=40, right=40)
+
     def card_copy_pdf(self, copy, path: Path) -> None:
         self._draw(copy.sheet, copy.filled["name"], path, copy=True, epf=copy.filled["epf"],
                    page=self.copy_pages.get(copy.sheet))  # fmt: skip

@@ -551,3 +551,32 @@ def test_empty_rows_at_the_top_of_the_print_area_are_left_out():
     card2.PageSetup.PrintArea = "$B$1:$I$12"
     off = card2_wb.card_copy_open(card2.Name, None, False)
     assert off.area.startswith("B2:"), off.area
+
+
+def test_measured_and_put_in_the_middle(monkeypatch):
+    """The card is measured on the page (PDF drawn, ink found) and the margins moved until the space
+    above equals the space below, left equals right; their sums kept (the size does not change);
+    Move up (mm) after that."""
+    from app import inkbox
+
+    wb, card, app = _card()
+    copy = wb.card_copy_open(card.Name)
+    ps = copy.dst.PageSetup
+    ps.TopMargin, ps.BottomMargin, ps.LeftMargin, ps.RightMargin = 54.0, 54.0, 50.0, 50.0
+    ps.CenterVertically = ps.CenterHorizontally = True
+    # the stand-in "printer": the card 300 x 600 points, centred between the margins, plus 40 points
+    # of something above it that does not show (Excel centres it too: the card sits low)
+
+    def place():
+        top = ps.TopMargin + (842 - ps.TopMargin - ps.BottomMargin - 640) / 2 + 40
+        left = ps.LeftMargin + (595 - ps.LeftMargin - ps.RightMargin - 300) / 2 + 6
+        return inkbox.InkBox(595, 842, top, 842 - top - 600, left, 595 - left - 300)
+
+    monkeypatch.setattr(inkbox, "available", lambda: True)
+    monkeypatch.setattr(inkbox, "ink_box", lambda pdf: place())
+    monkeypatch.setattr(type(wb), "card_copy_pdf", lambda self, c, path: None)
+    box = wb.card_copy_centre(copy, shift_up_mm=0)
+    assert abs(box.top - box.bottom) < 0.7 and abs(box.left - box.right) < 0.7
+    assert ps.TopMargin + ps.BottomMargin == 108 and ps.LeftMargin + ps.RightMargin == 100
+    wb.card_copy_centre(copy, shift_up_mm=2)
+    assert abs((ps.BottomMargin - ps.TopMargin) - (40 + 2 * 2 * 72 / 25.4)) < 0.01  # 2 mm off the top, onto the bottom

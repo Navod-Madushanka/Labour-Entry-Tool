@@ -35,6 +35,29 @@ def selftest() -> None:
         importlib.import_module(name)
     if not (APP / "index.html").exists():
         raise SystemExit(f"entry UI missing: {APP}")
+    # the time card measuring: pdfium draws a page with a box at a known place
+    import tempfile
+    from pathlib import Path
+
+    from app.inkbox import ink_box
+
+    ops = b"0 g 100 150 400 500 re f"
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>",
+            b"<< /Length %d >>\nstream\n" % len(ops) + ops + b"\nendstream"]  # fmt: skip
+    pdf, offs = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(pdf))
+        pdf += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+    x = len(pdf)
+    pdf += b"xref\n0 5\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in offs)
+    pdf += b"trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % x
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "t.pdf").write_bytes(pdf)
+        box = ink_box(Path(d) / "t.pdf")
+    if box is None or abs(box.left - 100) > 1 or abs(box.bottom - 150) > 1:
+        raise SystemExit(f"time card measuring wrong: {box}")
+    names.append("pypdfium2")
     print("selftest ok:", ", ".join(names))
 
 

@@ -29,6 +29,7 @@ export function PrintPreview({ sheet, cell, names, copies: copies0, onPrint, onC
   const [idx, setIdx] = useState(0);
   const [pdf, setPdf] = useState<Blob | null>(null);
   const [epfNow, setEpfNow] = useState<{ cell: string; value: string } | null>(null); // on this card
+  const [place, setPlace] = useState<string | null>(null); // the card measured on the page
   const [busy, setBusy] = useState<string | null>("Opening the card…");
   const [error, setError] = useState<string | null>(null);
   const [epf, setEpf] = useState<boolean | null>(null); // null: as the card (External: on)
@@ -88,6 +89,7 @@ export function PrintPreview({ sheet, cell, names, copies: copies0, onPrint, onC
           if (n !== seq.current) return;
           setPdf(r.blob);
           setEpfNow(r.epf);
+          setPlace(r.place);
         } catch (e) {
           if (n === seq.current) fail(e);
         } finally {
@@ -174,9 +176,15 @@ export function PrintPreview({ sheet, cell, names, copies: copies0, onPrint, onC
                         </span>
                       )
                     )}
+                    {place && !busy && (
+                      <span className="ok-text small" role="status" data-testid="card-place">
+                        Measured on the page and put in the middle: {place}
+                      </span>
+                    )}
                     <span className="muted small">
                       At the start the tool makes its own card from Excel's card: the look, the exact sizes, the pictures. Then for each
-                      worker: it clears its card, takes the values Excel works out, checks them against Excel's card, and prints. The
+                      worker: it clears its card, takes the values Excel works out, checks them against Excel's card, and prints. Before the first card it saves the card as it would print, measures
+                      the space above, below, left and right of it, and moves the margins so it sits in the middle of the page. The
                       workbook is not changed and no copy is kept. If the copy looks wrong, choose Excel's card.
                     </span>
                   </>

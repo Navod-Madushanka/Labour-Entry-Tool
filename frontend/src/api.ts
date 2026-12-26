@@ -763,7 +763,7 @@ export const api = {
   savePrintSetup: (sheet: string, page: PageSetup, toolCopy = false) =>
     call<PrintSetupView>("POST", "/api/timecards/setup", { sheet, page, tool_copy: toolCopy }),
   // the card as a PDF; epf: what the tool's copy got as its EPF No. (when wanted)
-  printPreview: async (sheet: string, cell: string, name: string, mode?: CardMode): Promise<{ blob: Blob; epf: { cell: string; value: string } | null }> => {
+  printPreview: async (sheet: string, cell: string, name: string, mode?: CardMode): Promise<{ blob: Blob; epf: { cell: string; value: string } | null; place: string | null }> => {
     const res = await fetch("/api/timecards/preview", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -780,7 +780,7 @@ export const api = {
     }
     const cellHdr = res.headers.get("X-Epf-Cell");
     const epf = cellHdr === null ? null : { cell: cellHdr, value: decodeURIComponent(res.headers.get("X-Epf") ?? "") };
-    return { blob: await res.blob(), epf };
+    return { blob: await res.blob(), epf, place: res.headers.get("X-Card-Place") };
   },
   printAllCards: (parts: { workbook: string; sheet: string; cell: string; names: string[] }[], copies: number, user: string) =>
     call<PrintJob>("POST", "/api/timecards/print-all", { parts, copies, user }),

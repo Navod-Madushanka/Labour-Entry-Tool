@@ -3,7 +3,7 @@
 # LabourEntryTool.exe; Python and every package are inside, nothing needs installing.
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
 ROOT = Path(SPECPATH).parent
 BACKEND = ROOT / "backend"
@@ -13,6 +13,12 @@ hidden += ["app.api.entries", "app.api.health", "app.api.registration", "app.api
            "app.api.timecards", "python_calamine", "pyxlsb", "openpyxl", "tkinter",
            "tkinter.filedialog"]  # fmt: skip
 datas = collect_data_files("app", includes=["static/**/*"])  # the entry UI and the health page
+binaries = []
+for pkg in ("pypdfium2", "pypdfium2_raw"):  # the PDF engine and its pdfium.dll: measuring time cards
+    d, b, h = collect_all(pkg)
+    datas += d
+    binaries += b
+    hidden += h
 try:  # live Excel (Windows only)
     hidden += collect_submodules("xlwings", filter=lambda m: ".pro" not in m)
     hidden += ["win32com", "win32com.client", "pythoncom", "pywintypes"]
@@ -25,6 +31,7 @@ a = Analysis(
     pathex=[str(BACKEND)],
     hiddenimports=hidden,
     datas=datas,
+    binaries=binaries,
     excludes=["pytest", "ruff", "IPython", "matplotlib", "numpy", "pandas"],
     noarchive=False,
 )
