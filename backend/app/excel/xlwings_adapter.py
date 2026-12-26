@@ -536,6 +536,83 @@ def _shape_parts(s: Any) -> dict:
     return out
 
 
+_HAIRLINE, _THIN = 1, 2  # Excel's border weights (xlHairline, xlThin)
+
+
+def _solid_black(dst: Any, area: str) -> int:
+    """Black and white on the tool's copy: what shows prints solid black. Lines and letters in
+    dark greys or colours come out of the printer as faint grey dots (a copy of a bad copy), and
+    hairlines nearly vanish, more so with the card shrunk to fit. So every line and letter that is
+    not white becomes black, and hairlines thin lines; white ones stay as they are (unseen).
+    Shapes' lines and text likewise. Only the tool's copy changes. Returns how many changed."""
+    changed = 0
+    rng = dst.Range(area)
+    top, left = int(rng.Row), int(rng.Column)
+    rows, cols = int(rng.Rows.Count), int(rng.Columns.Count)
+
+    def font(target: Any) -> bool | None:
+        """True: done; None: mixed colours (look closer)."""
+        nonlocal changed
+        color = target.Font.Color
+        if color is None:
+            return None
+        if not _whiteish(color) and int(color) != 0:
+            target.Font.Color = 0
+            changed += 1
+        return True
+
+    def lines(target: Any, edges: tuple[int, ...]) -> bool:
+        """Lines black and hairlines thin. Never on an edge with no line, or mixed lines (setting
+        a colour there would draw a line): False, look closer."""
+        nonlocal changed
+        whole = True
+        for e in edges:
+            b = target.Borders(e)
+            style, color, weight = b.LineStyle, b.Color, b.Weight
+            if style == -4142:
+                continue
+            if style is None or color is None or weight is None:
+                whole = False
+                continue
+            if _whiteish(color):
+                continue
+            if int(color) != 0:
+                b.Color = 0
+                changed += 1
+            if int(weight) == _HAIRLINE:
+                b.Weight = _THIN
+                changed += 1
+        return whole
+
+    for r in range(top, top + rows):
+        line = dst.Range(f"{index_to_col(left)}{r}:{index_to_col(left + cols - 1)}{r}")
+        try:
+            if font(line) is None:
+                for c in range(left, left + cols):
+                    font(dst.Cells(r, c))
+            if not lines(line, (7, 8, 9, 10, 11)):  # left, top, bottom, right, inside
+                for c in range(left, left + cols):
+                    lines(dst.Cells(r, c), (7, 8, 9, 10))
+        except Exception:  # a row Excel will not describe: left as it is
+            continue
+    try:
+        shapes = dst.Shapes
+        for i in range(1, int(shapes.Count) + 1):
+            s = shapes.Item(i)
+            if int(s.Type) in _PICTURES or int(s.Type) not in _DRAWN:
+                continue
+            p = _shape_parts(s)
+            if p["line"] is not None and not _whiteish(p["line"]) and int(p["line"]) != 0:
+                s.Line.ForeColor.RGB = 0
+                changed += 1
+            if p["text"] is not None and not _whiteish(p["text"]) and int(p["text"]) != 0:
+                s.TextFrame2.TextRange.Font.Fill.ForeColor.RGB = 0
+                changed += 1
+    except Exception:
+        pass
+    return changed
+
+
 def _hide_unseen_shapes(dst: Any) -> int:
     """Shapes on the copy whose lines and text are white (a dotted line above "Checked By"): black
     and white printing would print them black. One with no fill is taken off the copy; one with a
@@ -1020,6 +1097,10 @@ class XlwingsWorkbook:
                     d.FitToPagesTall = ps.FitToPagesTall
                 if page is not None:  # the tool's own page setup for this card (A4, fit, black and white)
                     _apply_page(d, page)  # Move up (mm): after the card is measured (card_copy_centre)
+                try:  # draft quality prints without most lines and pictures: never on the copy
+                    d.Draft = False
+                except Exception:
+                    pass
                 try:  # one card on one page: no rows repeated at its top (they sat it low)
                     d.PrintTitleRows = ""
                     d.PrintTitleColumns = ""
@@ -1035,6 +1116,7 @@ class XlwingsWorkbook:
             _hide_unseen_shapes(dst)  # a white line or text box: not printed black in black and white
             if bool(d.BlackAndWhite):  # Excel prints white lines black too: not on the copy
                 self._clear_white_borders(dst, area)
+                _solid_black(dst.api, area)  # greys and hairlines: solid black, not faint dots
             # what is printed, centred: without empty rows and columns at the edges
             keep = {epf_cell} if epf_cell and epf_on else set()
             area = _visible_extent(src.api, dst.api, area, blank, keep)

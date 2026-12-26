@@ -1,5 +1,15 @@
 # Changelog
 
+## Time cards: solid black lines and letters in black and white (26 Dec 2026)
+
+- **Fixed:** printed in black and white, some lines and letters were faint, like a copy of a bad
+  copy. Lines and text in dark greys or colours came out of the printer as grey dots, and hairline
+  borders nearly vanished, more so with the card shrunk to fit A4. On the tool's copy in black and
+  white, every line and letter that shows is now solid black, hairlines are printed as thin lines,
+  and lines and text of drawn shapes are black too. White text and white lines stay unseen, and no
+  line is added where the card has none. Excel's card is not changed.
+- The tool's copy never prints in Excel's "Draft quality" (which leaves out most lines).
+
 ## Time cards: the tool's card is measured on the page and put in the middle (26 Dec 2026)
 
 - Excel's own centring could still leave more room above the card than below: it centres what is

@@ -33,7 +33,18 @@ class Rng:
 
     @property
     def Font(self):  # noqa: N802
-        return SimpleNamespace(Color=self._one(self.sh.fonts.get(k, 0) for k in self._all()), ColorIndex=None)
+        rng = self
+
+        class F:
+            ColorIndex = None
+            Color = property(lambda f: rng._one(rng.sh.fonts.get(k, 0) for k in rng._all()))
+
+            @Color.setter
+            def Color(f, v):  # noqa: N802
+                for k in rng._all():
+                    rng.sh.fonts[k] = v
+
+        return F()
 
     @property
     def Interior(self):  # noqa: N802
@@ -52,6 +63,19 @@ class Rng:
             def LineStyle(b, v):  # noqa: N802
                 for k in keys:
                     rng.sh.borders[k] = (0, v)
+
+            @Color.setter
+            def Color(b, v):  # noqa: N802 (like Excel: a colour on an edge with no line draws one)
+                for k in keys:
+                    style = rng.sh.borders.get(k, (0, -4142))[1]
+                    rng.sh.borders[k] = (v, 1 if style == -4142 else style)
+
+            Weight = property(lambda b: rng._one(rng.sh.weights.get(k, 2) for k in keys))
+
+            @Weight.setter
+            def Weight(b, v):  # noqa: N802
+                for k in keys:
+                    rng.sh.weights[k] = v
 
         return B()
 
@@ -122,7 +146,7 @@ class Rng:
 
     def Copy(self, dest):  # noqa: N802 (formats, merged cells; the values are written after)
         dest.sh.merged = list(self.sh.merged)
-        for name in ("formats", "fonts", "fills", "borders"):
+        for name in ("formats", "fonts", "fills", "borders", "weights"):
             getattr(dest.sh, name).update(getattr(self.sh, name))
         if dest.sh is self.sh:  # a cell's format onto another cell of the copy: no shapes in it
             return
@@ -192,6 +216,7 @@ class Sheet:
         self.fonts, self.fills, self.borders = {}, {}, {}  # (r, c) -> colour; (r, c, edge) -> (colour, style)
         self.shapes: list = []
         self.widths, self.heights, self.hidden_cols, self.hidden_rows = {}, {}, set(), set()
+        self.weights: dict = {}
 
         self.protected, self.unlocked = protected, unlocked
         self.PageSetup = SimpleNamespace(PrintArea="", Orientation=1, PaperSize=9, Zoom=False, FitToPagesWide=1,
@@ -580,3 +605,22 @@ def test_measured_and_put_in_the_middle(monkeypatch):
     assert ps.TopMargin + ps.BottomMargin == 108 and ps.LeftMargin + ps.RightMargin == 100
     wb.card_copy_centre(copy, shift_up_mm=2)
     assert abs((ps.BottomMargin - ps.TopMargin) - (40 + 2 * 2 * 72 / 25.4)) < 0.01  # 2 mm off the top, onto the bottom
+
+
+def test_black_and_white_prints_solid_black():
+    """Grey letters and lines, and hairlines, printed as faint dots: on the tool's copy in black and
+    white they are solid black and thin lines; white ones stay unseen, no line is added."""
+    wb, card, app = _card()
+    card.fonts[(3, 2)] = 0x595959  # dark grey text
+    card.borders[(4, 3, 9)] = (0x808080, 1)  # a grey line under C4
+    card.weights = {(4, 3, 9): 1}  # a hairline
+    from app.printsetup import PageSetup
+
+    copy = wb.card_copy_open(card.Name, PageSetup(paper="A4", fit="page", black_white=True))
+    d = copy.dst
+    assert d.PageSetup.BlackAndWhite
+    assert d.fonts[(3, 2)] == 0 and d.borders[(4, 3, 9)] == (0, 1) and d.weights[(4, 3, 9)] == 2
+    assert d.fonts.get((12, 8)) == 16777215  # the white "Checked By": still white
+    lines = {k for k, (c, st) in d.borders.items() if st != -4142}
+    assert lines == {k for k, (c, st) in card.borders.items() if st != -4142 and c != 16777215}  # none added
+    assert card.fonts[(3, 2)] == 0x595959  # Excel's card: not changed
